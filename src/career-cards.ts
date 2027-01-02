@@ -33,7 +33,7 @@ import { certificateNameKey, certificateVersionBase, exactCertificate, sameCerti
 import { datesDisagree, sharedDate } from "./conflicts.ts";
 import { type End } from "./answers-taken.ts";
 import { answersOn, datesSaid, oneJobs, pickedOn, stillSaid } from "./said-before.ts";
-import { sourceKeyOf } from "./distinct-sources.ts";
+import { NO_PAPER, OWN_TYPING, sourceKeyOf } from "./distinct-sources.ts";
 import { careerNodeKey, type CareerNodeKind } from "./graph/index.ts";
 import { datesOf, readWrittenDate } from "./graph/dates.ts";
 import { checkedDate } from "./graph/life.ts";
@@ -1820,7 +1820,7 @@ function buildTiesForCard(
     const targetLine = bucket.targetLine;
     const unplaced = targetLine === null;
     const said = sortedItems.flatMap((item) => item.said);
-    const sources = new Set(said.map((one) => one.identity));
+    const sources = countedSources(said);
 
     // Stable target identity: does NOT change when employer/role/cert/client is saved (or its `from` chosen) in an earlier step or request (AC 9).
     const targetStable = targetLine && targetLine.kind !== "tie"
@@ -2066,10 +2066,13 @@ function placeSlots(kind: CardFactKind, items: readonly Item[], filed: readonly 
   return slots;
 }
 
+/** The distinct sources of a line: what the owner said themselves is none. */
+const countedSources = (said: readonly Words[]): Set<string> => new Set(said.filter((one) => !OWN_TYPING.test(one.source)).map((one) => one.identity));
+
 function lineOf(slot: Slot, employer: string, waitingNo: readonly Words[], displayName?: (rawName: string) => string): Line {
   const denied = [...waitingNo, ...(slot.fact?.denied ?? [])];
   const said = [...slot.items.flatMap((item) => item.said), ...(slot.fact?.said ?? []), ...(slot.brought ?? [])];
-  const sources = new Set(said.map((one) => one.identity));
+  const sources = countedSources(said);
   const { fact } = slot;
   const items = [...slot.items].sort((a, b) => a.id - b.id);
   const name =
@@ -2098,7 +2101,9 @@ function countDates(line: Line, end: "from" | "to"): DateCount[] {
   if (filed) by.set(filed, new Set());
   for (const one of [...line.items.flatMap((item) => item.said), ...(line.fact?.said ?? []), ...(line.brought ?? [])]) {
     const at = one[end];
-    if (at) by.set(at, (by.get(at) ?? new Set()).add(one.identity));
+    if (!at) continue;
+    if (!by.has(at)) by.set(at, new Set());
+    if (!OWN_TYPING.test(one.source)) by.get(at)!.add(one.identity);
   }
   const keys = [...by.keys()];
   if (keys.length > 1 && !datesDisagree(keys)) {
@@ -2135,6 +2140,7 @@ function certificatesFor(line: Line, facts: FactIdentities): FactRow[] {
 function shown(nameOf: ReturnType<typeof sourceNames>, line: Line, facts?: () => FactIdentities, details?: FactsShown): CareerLine {
   const places = new Map<string, Place>();
   const add = (one: Words, against: boolean): void => {
+    if (OWN_TYPING.test(one.source)) return; // No paper to open.
     const key = JSON.stringify([one.source, one.passage, against]);
     if (!places.has(key)) places.set(key, { link: one.link, name: nameOf(one.source), passage: one.passage, ...(against ? { against: true } : {}) });
   };
@@ -2456,7 +2462,7 @@ export function countOneSourceFacts(db: DatabaseSync): number {
   for (const row of rows) {
     const nodeId = Number(row.target.slice(5));
     if (!eligible.has(nodeId)) continue;
-    if (aside.has(Number(row.id)) || row.stance === "denies" || /^sosia:(?:suggestion|fact)\//.test(row.source) || evHolds(row) !== null) continue;
+    if (aside.has(Number(row.id)) || row.stance === "denies" || NO_PAPER.test(row.source) || evHolds(row) !== null) continue;
     const identity = sourceKey(row.source, row.source_kind);
     let set = sourcesByNode.get(nodeId);
     if (!set) {
@@ -3655,7 +3661,7 @@ function mergeRoleStays(
     const tos = compLines.map((l) => l.to).filter((d): d is string => d !== null).sort((a, b) => (lastDay(a) < lastDay(b) ? -1 : 1));
     const name = pickStayTitle(compLines, empGroupKey, qCtx);
     const said = [...mergedItems.flatMap((item) => item.said), ...(fact?.said ?? [])];
-    const sources = new Set(said.map((one) => one.identity));
+    const sources = countedSources(said);
 
     const key = createHash("sha256")
       .update(
@@ -3740,7 +3746,7 @@ function finalizeLineWithQuestions(db: DatabaseSync, line: Line, empGroupKey: st
       const yr = target.slice(0, 4);
       const sources = new Set<string>();
       for (const one of [...next.items.flatMap((it) => it.said), ...(next.fact?.said ?? [])]) {
-        if (one[end]?.slice(0, 4) === yr) sources.add(one.identity);
+        if (one[end]?.slice(0, 4) === yr && !OWN_TYPING.test(one.source)) sources.add(one.identity);
       }
       return [{ at: target, sources: Math.max(sources.size, 1) }];
     };

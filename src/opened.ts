@@ -9,14 +9,15 @@ import { answeredBetween, asksWithHeld, openBetween, type Question } from "./car
 import { type FactsShown, factsShown } from "./fact-shown.ts";
 import { conflictsForEmployerFacts, type Place } from "./career-cards.ts";
 import { talksNaming } from "./connections.ts";
-import { sourceKeyOf } from "./distinct-sources.ts";
+import { NO_PAPER, OWN_TYPING, sourceKeyOf } from "./distinct-sources.ts";
 import { evidenceHolds, evidenceSetAside } from "./evidence-held.ts";
 import { readWrittenDate } from "./graph/dates.ts";
-import { OWN_TYPING, versionQuestions } from "./certificate-row.ts";
+import { versionQuestions } from "./certificate-row.ts";
 import { certificatesShown } from "./certificate-shown.ts";
 import { careerNodeKey, getCareerNode, type CareerEdgeRelation, type CareerNodeKind } from "./graph/index.ts";
 import { datesOfRow, severalEmployers } from "./graph/store.ts";
-import { listFacts, mergeUseSpans, sourceNames, type FactRow } from "./owner.ts";
+import { listFacts, mergeUseSpans, sourceNames, yearsOfRoles, type FactRow } from "./owner.ts";
+import { heldDrops } from "./join-held.ts";
 import { RELATIONS, type Presence, type Relation } from "./presence.ts";
 import { roleWorkIn, TECH_KINDS, TECH_RELATIONS, type WorkTie } from "./role-work.ts";
 import { sourceHolds } from "./recording-hold.ts";
@@ -35,6 +36,8 @@ export interface OpenedLine {
   from: string | null;
   to: string | null;
   sources: number[];
+  /** No paper says it, held or not: only the owner does. */
+  ownWord?: true;
   conflict?: Question;
   /** Of a project: the first line of its summary, where that may be shown. */
   summary?: string;
@@ -78,6 +81,8 @@ export interface Opened {
   numbered: Array<Place & { n: number; also: Place[]; against?: true }>;
   held: number;
   head: OpenedHead;
+  /** The fact was withdrawn: its name and where it was written are all there is to open. */
+  withdrawn?: true;
 }
 
 /** What the page's head may say of the opened thing itself: its own row of the list, and what is tied to it at all. */
@@ -160,7 +165,6 @@ interface LineCandidate {
 
 const CERT_RELATIONS = new Set<CareerEdgeRelation>(["evidenced_by", "learned_in", "part_of"]);
 const RESULT_RELATIONS = new Set<CareerEdgeRelation>(["achieved", "evidenced_by", "part_of"]);
-const INTERNAL_SOURCE = /^sosia:(?:suggestion|fact)\//;
 
 const EMPLOYER_GROUP_ORDER: readonly GroupKind[] = ["roles", "projects", "technologies", "clients", "certificates", "results"];
 const ROLE_GROUP_ORDER: readonly GroupKind[] = ["employers", "projects", "technologies", "clients", "certificates", "results"];
@@ -303,6 +307,35 @@ function loadEdgesTouching(db: DatabaseSync, nodeIds: readonly number[]): EdgeRo
   return deduped;
 }
 
+/** A withdrawn fact as Record lists it: what it was called and where it was written. Null for one that is not withdrawn, or not to be shown. */
+export function openedWithdrawn(db: DatabaseSync, id: number): Opened | null {
+  const nodes = new Map<number, NodeRow | null>(), holds = sourceHolds(db);
+  loadNodes(db, [id], nodes, factsShown(db));
+  const node = nodes.get(id);
+  if (!node || node.invalidated_at === null || factHidden(statesFor(db, holds), id) || heldDrops(db, holds).has(id)) return null;
+  const evHolds = evidenceHolds(db, holds), nameOf = sourceNames(db), keyOf = sourceKeyOf(db), seen = new Set<string>();
+  const rows = db.prepare("SELECT id, target, source, source_kind, passage, stance FROM career_evidence WHERE target = 'node:' || ? ORDER BY id").all(String(id)) as unknown as EvidenceRow[];
+  const numbered: Opened["numbered"] = [];
+  for (const row of rows) {
+    if (NO_PAPER.test(row.source) || evHolds({ id: Number(row.id), source: row.source }) !== null) continue;
+    const against = row.stance === "denies", key = `${against ? "no " : ""}${keyOf(row.source, row.source_kind)}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    numbered.push({ n: numbered.length + 1, link: evidenceLink(row), name: nameOf(row.source), passage: row.passage, also: [], ...(against ? { against: true as const } : {}) });
+  }
+  return {
+    fact: { id, link: `sosia:fact/${id}`, kind: node.kind as CareerNodeKind, name: node.name, from: null, to: null, state: "denied", takenIn: false },
+    groups: [],
+    numbered,
+    held: 0,
+    head: { sources: numbered.length, presence: Object.fromEntries(RELATIONS.map((relation) => [relation, "there"])) as Presence, heldSources: 0 },
+    withdrawn: true,
+  };
+}
+
+/** Where a passage is opened: its own place, or the piece of evidence where the source has no address of its own. */
+const evidenceLink = (ev: { id: number; source: string }): string => (ev.source.startsWith("sosia:") || /^https?:\/\//i.test(ev.source) ? ev.source : `sosia:evidence/${ev.id}`);
+
 /**
  * Opens one fact as its tree of roles, projects, technologies, clients, certificates and results.
  * Returns `null` for an unknown, withdrawn or held fact id. Reads only.
@@ -402,6 +435,9 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
   const toNumbered = (): Opened["numbered"] =>
     numberedEntries.map(({ n, link, name, passage, also, against }) => ({ n, link, name, passage, also, ...(against ? { against } : {}) }));
 
+  /** What the owner said themselves, and what a held paper says, by its target. */
+  const ownSaid = new Set<string>(), heldSaid = new Set<string>();
+
   const loadFreeEvidence = (targets: readonly string[]): Map<string, EvidenceRow[]> => {
     const byTarget = new Map<string, EvidenceRow[]>();
     if (!targets.length) return byTarget;
@@ -410,9 +446,11 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
       .all(JSON.stringify(targets)) as unknown as EvidenceRow[];
     for (const row of rows) {
       const evId = Number(row.id);
-      // What the owner typed of a certificate is no paper to list: the page says it is their own word.
-      const typed = OWN_TYPING.test(row.source) && nodeCache.get(Number(/^node:(\d+)$/.exec(row.target)?.[1]))?.kind === "certification";
-      if (typed || aside.has(evId) || (isJob && row.stance === "denies") || INTERNAL_SOURCE.test(row.source) || evHolds({ id: evId, source: row.source }) !== null) {
+      // What the owner said is no paper to list: the page says that it is their own word.
+      if (OWN_TYPING.test(row.source)) {
+        if (row.stance !== "denies" && !aside.has(evId)) ownSaid.add(row.target);
+      } else if (!NO_PAPER.test(row.source) && evHolds({ id: evId, source: row.source }) !== null) heldSaid.add(row.target);
+      if (aside.has(evId) || (isJob && row.stance === "denies") || NO_PAPER.test(row.source) || evHolds({ id: evId, source: row.source }) !== null) {
         continue;
       }
       const list = byTarget.get(row.target);
@@ -426,8 +464,7 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
   const numbersOf = (rows: readonly EvidenceRow[] = []): number[] =>
     [false, true].flatMap((against) => rows.filter((ev) => (ev.stance === "denies") === against).map((ev) => registerSource(ev.source, ev.source_kind, ev.passage, evLinkOf(ev), against)));
 
-  const evLinkOf = (ev: EvidenceRow): string =>
-    ev.source.startsWith("sosia:") || /^https?:\/\//i.test(ev.source) ? ev.source : `sosia:evidence/${ev.id}`;
+  const evLinkOf = evidenceLink;
 
   /** The fact's own row, and for an employer or a role what the page itself lists and what it keeps back. */
   const headOfRoot = (groups: readonly OpenedGroup[] = [], heldLines: readonly CareerNodeKind[] = []): OpenedHead => {
@@ -665,52 +702,30 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
     classifyDirectMember(root.id, hop1, topGroups);
 
     // Derive employer span from visible dated roles when the employer node carries no own dates.
-    if (factBase.from === null && factBase.to === null && visibleRoles.length > 0) {
-      const datedRoles = visibleRoles
-        .map((r) => datesOfNode(r))
-        .filter((d): d is { from: string; to: string | null } => d.from !== null);
-      if (datedRoles.length > 0) {
-        let bestFrom = datedRoles[0]!.from;
-        let bestFromKey = sortDateKey(bestFrom) ?? bestFrom;
-        for (const d of datedRoles.slice(1)) {
-          const k = sortDateKey(d.from) ?? d.from;
-          if (k < bestFromKey) {
-            bestFrom = d.from;
-            bestFromKey = k;
-          }
-        }
-        factBase.from = bestFrom;
-        if (datedRoles.some((d) => d.to === "going")) {
-          factBase.to = "going";
-        } else if (datedRoles.some((d) => d.to === null)) {
-          factBase.to = null;
-        } else {
-          let bestTo: string | null = null;
-          let bestToKey: string | null = null;
-          for (const d of datedRoles) {
-            if (!d.to) continue;
-            const k = endSortDateKey(d.to) ?? d.to;
-            if (bestToKey === null || k > bestToKey) {
-              bestTo = d.to;
-              bestToKey = k;
-            }
-          }
-          factBase.to = bestTo;
-        }
+    if (factBase.from === null && factBase.to === null) Object.assign(factBase, yearsOfRoles(visibleRoles.map(datesOfNode)));
+
+    // Hop 2: what is tied to the roles. The projects of a role that was nowhere else are this employer's too.
+    const roleTies = visibleRoles.length ? loadEdgesTouching(db, visibleRoles.map((r) => r.id)) : [];
+    loadNodes(db, roleTies.flatMap((e) => [e.from_id, e.to_id]), nodeCache, shown);
+    for (const role of visibleRoles) {
+      classifyDirectMember(role.id, roleTies, topGroups);
+      const at = new Set(roleTies.filter((e) => e.relation === "role_at" && e.from_id === role.id && shows(e.id) && standing(e.to_id)).map((e) => e.to_id));
+      if (at.size > 1) continue;
+      for (const edge of roleTies) {
+        if (edge.relation !== "part_of" || edge.to_id !== role.id || projectCandidates.has(edge.from_id)) continue;
+        const checked = inspectEdge(role.id, edge, (o) => o.kind === "project");
+        if (!checked) continue;
+        const cand = addCandidate(topGroups, "projects", checked.other, edge.id, checked.stated, true);
+        cand.underCandidates ??= new Map();
+        projectCandidates.set(checked.other.id, cand);
+        visibleProjects.push(checked.other);
       }
     }
-
-    // Hop 2: ONE batched query for all visible roles and projects.
-    const secondIds = [...visibleRoles.map((r) => r.id), ...visibleProjects.map((p) => p.id)];
-    if (secondIds.length) {
-      const hop2 = loadEdgesTouching(db, secondIds);
-      loadNodes(db, hop2.flatMap((e) => [e.from_id, e.to_id]), nodeCache, shown);
-      for (const proj of visibleProjects) {
-        classifyProjectUnder(proj.id, hop2, projectCandidates.get(proj.id)!.underCandidates!, topGroups);
-      }
-      for (const role of visibleRoles) {
-        classifyDirectMember(role.id, hop2, topGroups);
-      }
+    // Hop 3: ONE batched query for what stands under the projects.
+    if (visibleProjects.length) {
+      const projectTies = loadEdgesTouching(db, visibleProjects.map((p) => p.id));
+      loadNodes(db, projectTies.flatMap((e) => [e.from_id, e.to_id]), nodeCache, shown);
+      for (const proj of visibleProjects) classifyProjectUnder(proj.id, projectTies, projectCandidates.get(proj.id)!.underCandidates!, topGroups);
     }
   } else if (root.kind === "role") {
     const hop1 = loadEdgesTouching(db, [root.id]);
@@ -1291,6 +1306,7 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
     }
 
     const conflict = cand.nodeId !== null ? conflicts.get(cand.nodeId) : undefined;
+    const targets = [...cand.edgeIds.map((eid) => `edge:${eid}`), ...(cand.includeNodeEvidence && cand.nodeId !== null ? [`node:${cand.nodeId}`] : [])];
     return {
       name: cand.name,
       link: cand.link,
@@ -1300,6 +1316,7 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
       from: cand.from,
       to: cand.to,
       sources: [...nums].sort((a, b) => a - b),
+      ...(!nums.size && targets.some((target) => ownSaid.has(target)) && !targets.some((target) => heldSaid.has(target)) ? { ownWord: true as const } : {}),
       ...(conflict ? { conflict } : {}),
       ...firstLine(cand.nodeId),
       ...(cand.noStay ? { noStay: true as const } : {}),

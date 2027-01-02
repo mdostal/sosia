@@ -9,7 +9,7 @@ import { readRoute } from "../route.ts";
 import { Chat } from "../screens/Chat.tsx";
 import { Settings } from "../screens/Settings.tsx";
 import { Sides } from "../screens/Sides.tsx";
-import { fakeServer, type Reply } from "./fake-server.ts";
+import { fakeServer, type Reply, openedFact } from "./fake-server.ts";
 
 beforeEach(() => sessionStorage.setItem("sosia-key", "test-key"));
 afterEach(() => vi.unstubAllGlobals());
@@ -100,17 +100,20 @@ describe("sides", () => {
     expect(body(calls.find((c) => c.url.pathname === "/api/sides/cross")!.init)).toEqual({ link: "sosia:fact/4", side: 1, yes: false });
   });
 
-  it("marks a skill outside work in its source panel, says where that keeps it out, and lets it in", async () => {
+  it("marks a skill outside work on its page, says where that keeps it out, and lets it in", async () => {
     let marked = false;
     let yes = false;
     const mark = () => ({ link: "sosia:fact/4", title: "Glaze mixing", text: "", side: null, from: null, sourceSide: null, again: false, skill: true, life: marked ? "outside" : null, keptOutOf: marked ? [1] : [], crosses: yes ? [1] : [] });
     const { calls } = fakeServer({
+      "/api/opened/4": { body: openedFact(4, "Glaze mixing") },
       "/api/open": { body: { link: "sosia:fact/4", visibility: "private", withdrawn: false, fact: { node: { id: 4, kind: "skill", name: "Glaze mixing", summary: null, attributes: { sinceWords: "since 2009" } }, evidence: [] } } },
       "/api/facts/life": () => ((marked = true), { body: {} }),
       "/api/sides/piece": () => ({ body: { sides: [WORK, HOBBY], ...mark() } }),
       "/api/sides/cross": () => ((yes = true), { body: {} }),
     });
     render(<SourcePanel link="sosia:fact/4" onClose={() => {}} onSessionEnded={() => {}} />);
+    // Closed until it is wanted, on the one drawn page: a page is no wall.
+    await userEvent.click(await screen.findByRole("button", { name: "Work or outside work, since when, and who may see it" }));
     const part = (await screen.findByRole("heading", { name: "Work or outside work" })).closest("section")!;
     expect((within(part).getByLabelText("Not said") as HTMLInputElement).checked).toBe(true);
     await userEvent.click(within(part).getByLabelText("Outside work"));

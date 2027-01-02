@@ -399,13 +399,13 @@ export function strongButHidden(
   const baseAllowed = evAllowed(edgeFilter);
   const momentFilter = !seen && side && visible ? edgeEvidenceFilter(db, "model", (link) => inSight(side(link)), states) : edgeFilter;
   const momentAllowed = evAllowed(momentFilter);
-  const visibleMoments = visible ? new Map(themes(db, { visible: (link) => momentAllowed(link) && visible(link) }).map((t) => [t.link, t.moments])) : null;
+  const visibleMoments = visible ? new Map(themes(db, { ownWord: true, visible: (link) => momentAllowed(link) && visible(link) }).map((t) => [t.link, t.moments])) : null;
   const markMoment = (m: Moment): Moment & { takenIn?: true } => {
     const id = evidenceIdOf(m.link);
     return id !== null && edgeFilter.takenIn(id) ? { ...m, takenIn: true } : m;
   };
   // What is hidden from this side counts for nothing here, not even to make a skill strong.
-  for (const theme of themes(db, { visible: side ? (link) => baseAllowed(link) && side(link) !== "hidden" : baseAllowed })) {
+  for (const theme of themes(db, { ownWord: true, visible: side ? (link) => baseAllowed(link) && side(link) !== "hidden" : baseAllowed })) {
     if (theme.kind !== "skill" || !theme.strong || away.has(theme.link)) continue;
     const id = Number(theme.link.split("/")[1]);
     const name = keyTokens(foldText(theme.name));

@@ -10,6 +10,8 @@ export type Seen = "there" | "waiting" | "not_shown" | "none";
 const SENTENCES = {
   // The same sentence as in Read my papers.
   paper: [READ_CERT_NO_PAPER, "The certificate itself is held, not shown.", "The certificate itself waits for your yes."],
+  // In a row: the sentence above the list says it in full.
+  paperShort: ["no paper", "paper held, not shown", "paper waits for your yes"],
   version: ["version not on file", "version is not shown", "version waits for your yes"],
   ownWordCell: ["Your own word", "Not shown", "Waits for your yes"],
   cell: ["Not on file", "Not shown", "Waits for your yes"],
@@ -32,6 +34,9 @@ const SENTENCES = {
   jobEmpty: ["No source names a project here, or what you worked with. That does not mean there was none.", "What was done there is not shown.", "What was done there waits for your yes."],
   nothingElse: ["Nothing else on file. That does not mean there was none.", "What is tied to it is not shown.", "What is tied to it waits for your yes."],
 } as const;
+
+/** Once above a list of certificates, where a row says "no paper". */
+export const NO_PAPER_MEANS = "“No paper” means: the certificate itself is not on file.";
 
 const SAID = { none: 0, not_shown: 1, waiting: 2 } as const;
 

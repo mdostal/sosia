@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Home } from "../screens/Home.tsx";
-import { fakeServer, fact, STATUS } from "./fake-server.ts";
+import { fakeServer, fact, STATUS, openedFact } from "./fake-server.ts";
 
 beforeEach(() => sessionStorage.setItem("sosia-key", "test-key"));
 afterEach(() => vi.unstubAllGlobals());
@@ -204,13 +204,14 @@ describe("home", () => {
     fakeServer({
       "/api/status": { body: { twin: STATUS } },
       "/api/facts": waitingFacts([fact(3, name, { summary: "<script>alert(1)</script>" })]),
-      "/api/open": { body: { link: "sosia:fact/3", visibility: "private", withdrawn: false, fact: { node: { id: 3, kind: "skill", name, summary: "<script>alert(1)</script>" }, evidence: [{ id: 40, sourceKind: "transcript", source: "circleback:7", passage: "<i>said</i> on a call", createdAt: "2026-10-01" }] } } },
+      "/api/opened/3": { body: openedFact(3, name, { summary: "<script>alert(1)</script>" }, { numbered: [{ n: 1, link: "sosia:evidence/40", name: null, passage: "<i>said</i> on a call", also: [] }] }) },
     });
     render(<Home onSessionEnded={() => {}} />);
     const open = await screen.findByRole("button", { name: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`) });
     await userEvent.click(open);
-    const source = await screen.findByRole("complementary", { name: "Source" });
-    expect(within(source).getByText(name)).toBeTruthy();
+    const source = await screen.findByRole("complementary", { name: "Opened" });
+    expect(await within(source).findByText(name)).toBeTruthy();
+    await userEvent.click(await within(source).findByRole("button", { name: /^1 ?Paper/ }));
     expect(within(source).getByText("<i>said</i> on a call")).toBeTruthy();
     expect(document.querySelector("img[src='x'], b, script, i")).toBeNull();
     expect((window as unknown as { pwned?: number }).pwned).toBeUndefined();

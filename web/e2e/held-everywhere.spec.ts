@@ -1,4 +1,4 @@
-// What only a held paper says, in the real window (PANT-5088): the source panel of each kind of fact and the cards in
+// What only a held paper says, in the real window (PANT-5088): the drawn page of each kind of fact and the cards in
 // Waiting, wide and on a phone, on a made-up twin. The list of every route and tool is src/__tests__/held-walk.test.ts.
 import AxeBuilder from "@axe-core/playwright";
 import { expect } from "@playwright/test";
@@ -7,7 +7,7 @@ import { SECRET } from "../../src/__tests__/held-walk-twin.ts";
 import { openWindow, still, test } from "./fixture.ts";
 
 for (const width of [1440, 390]) {
-  test(`the source panel says not shown, and nothing of the held paper, at ${width}`, async ({ page, serve }) => {
+  test(`the drawn page says not shown, and nothing of the held paper, at ${width}`, async ({ page, serve }) => {
     test.setTimeout(120_000);
     await page.setViewportSize({ width, height: 900 });
     const served = await serve("held-everywhere");
@@ -17,19 +17,26 @@ for (const width of [1440, 390]) {
     expect(facts.length).toBeGreaterThan(30);
     for (const [name, link] of facts) {
       await page.goto(`${new URL(served.url).origin}/#/record?open=${encodeURIComponent(link)}`);
-      const panel = page.getByRole("complementary", { name: "Source" });
-      await expect(panel.getByText("One of its sources is held. What only that source says is not shown."), name).toBeVisible();
+      // The drawn page, and no panel beside it (finding 2 of the visual check).
+      const panel = page.locator("article.opened.pg");
+      await expect(panel.getByText(/not shown/i).first(), name).toBeVisible();
+      await expect(panel.locator(".pg-wait"), name).toHaveCount(0);
       const words = await panel.innerText();
       expect(words, name).not.toMatch(SECRET);
-      expect(words, name).not.toMatch(/not on file/i);
+      // Two things are truly not there, and may be said: the role that was joined has no employer, and no held paper here
+      // could be the certificate itself (src/certificate-row.ts). Of everything else a held paper may say it.
+      const said = words.replace("The certificate itself is not on file.", "").replace(name === "role kept" ? "employer not on file" : "\0", "");
+      expect(said, name).not.toMatch(/not on file/i);
       if (name === "certification mixed") {
-        await expect(panel).toContainText("Giver: Not shown · Number: Not shown · Earned date not shown · Expiry not shown");
+        await expect(panel).toContainText(/Number\s+Not shown/);
+        await expect(panel).toContainText(/Given by\s+Not shown/);
         await still(page);
         expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
         expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
         if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/panel-${width}.png` });
       }
-      await page.keyboard.press("Escape");
+      // Escape on a role's page goes back to its employer's: Close closes both.
+      await panel.getByRole("button", { name: "Close", exact: true }).click();
       await expect(panel).toBeHidden();
     }
   });

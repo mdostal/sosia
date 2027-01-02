@@ -301,14 +301,16 @@ describe("the reads", () => {
     const { allThemes, oldThemes, all, of, ofOne, until } = expected;
     expect(all.length).toBeGreaterThan(0);
     const { server, key } = await start(home);
+    // The window's answer names each source too (`sourceName`): all the rest is what connections.ts gives.
+    const told = async (ask: string) => JSON.parse((await get(server.port, key, ask)).body, (name, value: unknown) => (name === "sourceName" ? undefined : value));
     expect(allThemes.length).toBeGreaterThan(0);
-    expect((await get(server.port, key, "/api/themes")).json()).toEqual(allThemes);
-    expect((await get(server.port, key, "/api/themes?until=2023")).json()).toEqual(oldThemes);
-    expect((await get(server.port, key, "/api/connections")).json()).toEqual(all);
+    expect(await told("/api/themes")).toEqual(allThemes);
+    expect(await told("/api/themes?until=2023")).toEqual(oldThemes);
+    expect(await told("/api/connections")).toEqual(all);
     const link = encodeURIComponent(of);
-    expect((await get(server.port, key, `/api/connections?of=${link}`)).json()).toEqual(ofOne);
-    expect((await get(server.port, key, `/api/connections?of=${of.split("/")[1]}`)).json()).toEqual(ofOne);
-    expect((await get(server.port, key, `/api/connections?of=${link}&until=2023-06`)).json()).toEqual(until);
+    expect(await told(`/api/connections?of=${link}`)).toEqual(ofOne);
+    expect(await told(`/api/connections?of=${of.split("/")[1]}`)).toEqual(ofOne);
+    expect(await told(`/api/connections?of=${link}&until=2023-06`)).toEqual(until);
   });
 
   it("opens a held recording's words only with show", async () => {

@@ -5,7 +5,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 import { ApiError, send, type Question as QuestionData } from "../api.ts";
 import type { AnswerQuestionReply, TakeBackQuestionReply } from "../api/card-questions.ts";
-import { CARD_WORDS, ownDates, parseCustomDateInput, pickedWords, pickWords, QUESTION_LEAD, showAllSources, sourceSays, undoFailedWords, youChoseWords } from "./card-words.ts";
+import { CARD_WORDS, isOwnWord, ownDates, papersOf, parseCustomDateInput, pickedWords, pickWords, QUESTION_LEAD, showAllSources, sourceSays, undoFailedWords, youChoseWords } from "./card-words.ts";
 
 export type QuestionSavedPhase =
   | { kind: "saved_factual"; choice: string; label: string }
@@ -200,8 +200,8 @@ function Quotes({ sources, numberOf, onOpenSource }: { sources: QuestionData["ch
               {n !== undefined && <span className="pg-src-n">{n}</span>}
               <blockquote className="qb-quote">{src.passage}</blockquote>
               <div className="qb-quote-meta">
-                <span className="soft">{src.name ?? "Paper"}</span>
-                {onOpenSource && (
+                <span className="soft">{isOwnWord(src.link) ? CARD_WORDS.ownWord : (src.name ?? "Paper")}</span>
+                {onOpenSource && !isOwnWord(src.link) && (
                   <button type="button" className="lk mo-press" onClick={(e) => onOpenSource(src.link, e.currentTarget)}>
                     {CARD_WORDS.openThePaper}
                   </button>
@@ -388,7 +388,7 @@ export function Question({
             <div key={c.choice} className="qb-side">
               <p className="qb-side-label">{c.label}</p>
               {c.yours && <p className="qb-side-count">{CARD_WORDS.yourAnswer}</p>}
-              {c.sources.length > 0 && <p className="qb-side-count soft">{c.unsaid ? CARD_WORDS.noneNamesTheYear : sourceSays(c.sources.length)}</p>}
+              {papersOf(c.sources) > 0 && <p className="qb-side-count soft">{c.unsaid ? CARD_WORDS.noneNamesTheYear : sourceSays(papersOf(c.sources))}</p>}
               {c.sources.length > 0 && <Quotes sources={c.sources} numberOf={numberOf} onOpenSource={onOpenSource} />}
               {!readOnly && (
                 <button

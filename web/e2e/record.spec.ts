@@ -51,8 +51,16 @@ async function openLink(page: Page, link: string): Promise<void> {
   await page.evaluate((hash) => (location.hash = hash), `#/record?open=${encodeURIComponent(link)}`);
 }
 
-/** True when the panel shows the record the link names. */
+/** A fact's one page, the drawn one, wherever a link to it was pressed (finding 2 of the visual check). */
+const drawn = (page: Page): Locator => page.locator("article.opened.pg");
+
+/** True when the window shows the record the link names: a fact on its drawn page, all else in the source panel. */
 async function shows(page: Page, sign: Sign): Promise<boolean> {
+  if (sign.kind === "fact")
+    return expect(drawn(page).locator(".pg-title"))
+      .toContainText(start(sign.text))
+      .then(() => expect(source(page)).toHaveCount(0))
+      .then(() => true, () => false);
   const panel = source(page);
   try {
     await expect(panel.getByRole("status")).toHaveCount(0);
@@ -67,7 +75,7 @@ async function shows(page: Page, sign: Sign): Promise<boolean> {
   }
 }
 
-test("every link in the demo twin opens its record in the panel", async ({ page, serve }) => {
+test("every link in the demo twin opens its one page", async ({ page, serve }) => {
   test.setTimeout(120_000);
   await openWindow(page, await serve("demo"));
   await ready(page);
@@ -112,8 +120,7 @@ test("the panel takes focus when opened by keyboard and gives it back on close",
   await row.focus();
   await page.keyboard.press("Enter");
   const opened = page.locator("article.opened.pg");
-  await expect(opened).toBeVisible();
-  expect(await opened.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+  await expect(opened.getByRole("heading", { level: 2 })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(opened).toHaveCount(0);
   await expect(page.getByRole("table", { name: "Jobs" }).getByRole("button", { name: new RegExp(rowName) })).toBeFocused();
@@ -132,7 +139,7 @@ test("search finds by words, and nothing found never says no", async ({ page, se
   const nothing = page.getByRole("region", { name: "Nothing found" });
   await expect(nothing).toContainText("That does not mean no.");
   await openLink(page, "sosia:fact/99999");
-  await expect(source(page).getByRole("alert")).toHaveText(/not on file.*does not mean no/i);
+  await expect(page.getByRole("alert")).toHaveText(/not on file.*does not mean no/i);
 });
 
 test("a page that is still opening does not take the focus out of the search box", async ({ page, serve }) => {
@@ -243,6 +250,9 @@ test("in a mirror, an opened record says GigRadar owns it", async ({ page, serve
   await ready(page);
   const signs = await everyLink(page);
   await openLink(page, signs[0]!.link);
+  await expect(drawn(page)).toBeVisible();
+  await expect(page.getByRole("note", { name: "Copy of GigRadar" })).toBeVisible();
+  await openLink(page, signs.find((sign) => sign.kind === "evidence")!.link);
   await expect(source(page).getByRole("region", { name: "GigRadar owns this" })).toContainText(/Change it in GigRadar/);
   await page.goto(page.url().replace(/#.*$/, "") + "#/waiting");
   await expect(page.getByRole("region", { name: "GigRadar owns this" })).toBeVisible();
@@ -263,7 +273,7 @@ test("what waits for a yes is shown, and each fact has its own yes and no", asyn
   }
   for (const text of await page.getByRole("button").allTextContents()) expect(text).not.toMatch(/\ball\b|every/i);
   await page.getByRole("button", { name: "Where it comes from" }).first().click();
-  await expect(source(page)).toBeVisible();
+  await expect(page.getByRole("complementary", { name: /^(Source|Opened)$/ })).toBeVisible();
 });
 
 test("a fact that waits is said yes to, and another no, and the record shows both", async ({ page, serve }) => {
@@ -441,9 +451,11 @@ test("rt-82 AC 1, 2, 3, 6, 7, 8: Jobs, Projects, Technologies, filters, opened P
   // AC 1 & Points 1, 3: Larkspur Maps (Senior software developer) shows formatted dates, 3 projects, first 3 technologies + "+6" (with accessible 9 technologies), 2 distinct sources, Yes.
   const larkRow = jobs.locator("tbody tr", { hasText: "Senior software developer" });
   await expect(larkRow).toContainText("Larkspur Maps");
-  await expect(larkRow).toContainText("Jan 2019 to Jun 2023");
+  // One row per employer: its years are those of both roles there (finding 4 of the visual check).
+  await expect(larkRow).toContainText("(2 roles)");
+  await expect(larkRow).toContainText("Jan 2017 to Jun 2023");
   const larkCells = await larkRow.locator("td").allTextContents();
-  expect(larkCells[0]).toBe("Jan 2019 to Jun 2023");
+  expect(larkCells[0]).toBe("Jan 2017 to Jun 2023");
   expect(larkCells[1]).toBe("3 projects");
   expect(larkCells[2]).toContain("SQLite, Orderbase, TypeScript +6");
   expect(larkCells[2]).toContain("9 technologies");
@@ -477,7 +489,7 @@ test("rt-82 AC 1, 2, 3, 6, 7, 8: Jobs, Projects, Technologies, filters, opened P
   expect(listBox.width).toBeGreaterThanOrEqual(276);
   expect(listBox.width).toBeLessThanOrEqual(284);
   await expect(listCol.locator("button[aria-current='true']")).toContainText("Senior software developer");
-  await expect(listCol.locator("button[aria-current='true']")).toContainText("Jan 2019 to Jun 2023");
+  await expect(listCol.locator("button[aria-current='true']")).toContainText("Jan 2017 to Jun 2023");
   await expect(opened).not.toContainText("Secret project");
 
   // Point 5: Print orders' "?" mark explains that its tie to this job waits for your yes (hover, focus, and screen reader).
@@ -827,7 +839,9 @@ test("rt-104: every state of a certificate, in the list and on its page", async 
   await toCertificates(page);
   const row = (name: string) => certificates(page).getByRole("row", { name: new RegExp(name) });
   const said = async (name: string) => (await row(name).locator("td").allInnerTexts()).map((text) => text.replace(/\s+/g, " ").trim());
-  const none = "The certificate itself is not on file.";
+  // Said in short in each row, and what it means once above them (finding 21 of the visual check).
+  const none = "no paper";
+  await expect(page.locator("main").getByText(/the certificate itself is not on file/i)).toHaveCount(1);
 
   await expect(certificates(page).getByRole("button", { name: "Ledgerline 4 certificates" })).toHaveAttribute("aria-expanded", "true");
   await expect(page.locator(".rec-group-btn")).toHaveCount(1);
@@ -836,7 +850,7 @@ test("rt-104: every state of a certificate, in the list and on its page", async 
   expect(await said("Ledger closing v2")).toEqual(["2", "Ledgerline", "Mar 2019", "Ran out Mar 2022", `1 ${none}`, "Yes"]);
   expect(await said("First aid")).toEqual(["Not on file", "Not on file", "Not on file", "Not on file", `1 ${none}`, "? Not yet"]);
   expect(await said("Ferry radio")).toEqual(["Not on file", "Gullwing Ferries", "2016", "Not on file", `Your own word ${none}`, "Yes"]);
-  expect(await said("Kiln firing")).toEqual(["Not shown", "Not shown", "Not shown", "Not shown", "1 The certificate itself is held, not shown.", "? Not yet"]);
+  expect(await said("Kiln firing")).toEqual(["Not shown", "Not shown", "Not shown", "Not shown", "1 paper held, not shown", "? Not yet"]);
   expect((await said("Harbour safety 4"))[0]).toBe("Version 4 or 5: which one?");
 
   // No answer the window was given says more than the window does.

@@ -238,6 +238,8 @@ export interface FactRow {
   useDatesHeld?: { from: boolean; to: boolean };
   /** How many different things wait for the owner's yes around this row. Absent where nothing does. */
   waiting?: Record<"technology" | "client" | "used", number>;
+  /** Of an employer with roles on file: how many, the latest one's name, and the least sure state of it and all of them. */
+  roles?: { count: number; latest: string; state: PieceState; takenIn: boolean };
   /** Number of distinct visible projects under this role or employer. */
   projects?: number;
   /** Number of distinct visible clients under this role, employer or its projects. */
@@ -257,6 +259,7 @@ export interface FactRow {
 /** One source at one time: one recording, or one document. A null date is undated, never guessed. */
 export interface Moment {
   source: string;
+  sourceName?: string | null;
   link: string;
   date: string | null;
   mentions: number;
@@ -341,6 +344,8 @@ export interface EvidenceRow {
   date: string;
   held: string | null;
   source: string | null;
+  /** What the owner calls that source; null where it has no name. */
+  sourceName?: string | null;
   says: string | null;
   stance: string;
   ownerConfirmed: boolean;
@@ -463,6 +468,8 @@ export interface Opened {
     evidence: Array<{ context?: string[]; id: number; sourceKind: string; source: string; passage: string; stance?: "affirms" | "denies" | "transferable" | "unclear" | null; createdAt: string }>;
   };
   evidence?: { source: string; source_kind: string; passage: string } | null;
+  /** What the owner calls the source of that piece of evidence. */
+  sourceName?: string | null;
   origin?: Origin | null;
   title?: string;
   date?: string;
@@ -566,9 +573,9 @@ export interface Theme {
 
 /** Why two themes are joined. Every reason has a link that opens. */
 export type Reason =
-  | { why: "same passage"; source: string; link: string; date: string | null }
-  | { why: "within 10 turns"; source: string; link: string; date: string | null; turns: number }
-  | { why: "same document"; source: string; link: string; other: string; date: null }
+  | { why: "same passage"; source: string; sourceName?: string | null; link: string; date: string | null }
+  | { why: "within 10 turns"; source: string; sourceName?: string | null; link: string; date: string | null; turns: number }
+  | { why: "same document"; source: string; sourceName?: string | null; link: string; other: string; date: null }
   | { why: "edge"; relation: string; rationale: string | null; confirmation: string; state?: PieceState; link: string }
   | { why: "close in meaning"; link: string; marked: "by meaning, not by words" };
 

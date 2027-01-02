@@ -1,30 +1,87 @@
 // The source behind a claim: it lies over the margin, from the right (mo-source).
-// It opens every kind of twin link: a fact, a piece of evidence, a recording at its turn.
+// It opens every kind of twin link: a piece of evidence, a document at its line, a recording at its turn. A fact has one
+// page, the drawn one (Page.tsx): on a screen without a place for it, it stands here as it is.
 // A held piece shows its reason; a held recording's words come only when the owner asks.
 // Who may see it, and its side, are the owner's choices, made right here.
 // Everything in it is record text, shown as text.
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 
-import { ApiError, get, send, type Opened, type PieceSide, type Recording, type Seen, type SeenAnswer, type Side, type WhatGoes } from "../api.ts";
+import { ApiError, get, send, type Opened, type Recording, type WhatGoes } from "../api.ts";
 import type { Hold, PaperHoldAnswer, ShownPaper } from "../api/papers.ts";
 import { openHref, recordingHref, waitingCardHref } from "../route.ts";
+import { sourceCalled } from "./card-words.ts";
 import { usePhone } from "./Frame.tsx";
 import type { Piece } from "./explain-words.ts";
 import { ExplainHead } from "./Explain.tsx";
 import { Mark } from "./Marks.tsx";
 import { docIdOf, PaperHoldPanel, PaperLiveRegions, PaperWordsBox, usePaperHoldForPanel, type HoldNow } from "./PaperHold.tsx";
-import { PieceSideChoice, pieceWhere, sideName } from "./PieceSides.tsx";
-import { SEEN_LEVELS, seenFrom } from "./seen.ts";
+import { factIdOf, useOpenedStack } from "./opened-stack.tsx";
+import { ItsSide, WhoMaySeeIt } from "./PieceMarks.tsx";
 import { RecordingWhy } from "./RecordingHold.tsx";
 import { State } from "./State.tsx";
 import { day, heldSays, Turn } from "./Turns.tsx";
 
 type Loaded = { state: "loading" } | { state: "open"; found: Opened } | { state: "forgotten"; stillIn: WhatGoes["stillIn"]; marksStay?: string | undefined } | { state: "failed"; message: string };
 
-const LINK = /^sosia:(fact|evidence|recording)\/(\d+)(?:#(turn|t)=(\d+))?$/;
+const LINK = /^sosia:(evidence|recording)\/(\d+)(?:#(turn|t)=(\d+))?$/;
+
+type SourcePanelProps = { link: string; about?: Piece; canAnswer?: boolean; fromBar?: boolean; suggestion?: number | null; onForgotten?: () => void; onChanged?: () => void; onHoldChanged?: (link: string, name: string, nextHold: Hold, nextNow: HoldNow) => void; mirror?: boolean; onClose: () => void; onSessionEnded: () => void };
+
+export function SourcePanel(props: SourcePanelProps) {
+  return factIdOf(props.link) === null ? <PaperPanel {...props} /> : <FactPanel {...props} />;
+}
+
+/** A fact's drawn page, over the margin. A paper opened from it stands in its place until it is closed: the page waits as it was. */
+function FactPanel({ link, mirror = false, onClose, onChanged, onForgotten, onSessionEnded }: SourcePanelProps) {
+  const pages = useOpenedStack({ onSessionEnded, onClosed: onClose, ...(onChanged ? { onChanged } : {}) });
+  const { openAt } = pages;
+  const [paper, setPaper] = useState<string | null>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    setPaper(null);
+    openAt([{ id: factIdOf(link)!, link, name: "" }]);
+  }, [link, openAt]);
+  const back = useRef(false);
+  useEffect(() => {
+    if (paper !== null || !back.current) return;
+    back.current = false;
+    opener.current?.focus();
+  }, [paper]);
+  return (
+    <>
+      <aside className="source mo-source is-page" aria-label="Opened" hidden={paper !== null}>
+        {pages.page({
+          narrow: true,
+          mirror,
+          canAnswer: !mirror,
+          onOpenSource: (source, button) => {
+            opener.current = button;
+            setPaper(source);
+          },
+        })}
+      </aside>
+      {paper !== null && (
+        <PaperPanel
+          link={paper}
+          mirror={mirror}
+          onClose={() => {
+            back.current = true;
+            setPaper(null);
+          }}
+          onChanged={() => {
+            pages.reread();
+            onChanged?.();
+          }}
+          {...(onForgotten ? { onForgotten } : {})}
+          onSessionEnded={onSessionEnded}
+        />
+      )}
+    </>
+  );
+}
 
 /** about: the piece that was pressed. Then the title and the lines under it are the words of its explanation box, and not only "Source". */
-export function SourcePanel({ link, about, canAnswer, fromBar = false, suggestion = null, mirror = false, onClose, onSessionEnded, onForgotten, onChanged, onHoldChanged }: { link: string; about?: Piece; canAnswer?: boolean; fromBar?: boolean; suggestion?: number | null; onForgotten?: () => void; onChanged?: () => void; onHoldChanged?: (link: string, name: string, nextHold: Hold, nextNow: HoldNow) => void; mirror?: boolean; onClose: () => void; onSessionEnded: () => void }) {
+function PaperPanel({ link, about, canAnswer, fromBar = false, suggestion = null, mirror = false, onClose, onSessionEnded, onForgotten, onChanged, onHoldChanged }: SourcePanelProps) {
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
   const [reloadCount, setReloadCount] = useState(0);
   const panel = useRef<HTMLElement | null>(null);
@@ -59,8 +116,6 @@ export function SourcePanel({ link, about, canAnswer, fromBar = false, suggestio
     setReloadCount(0);
   }, [link]);
 
-  /** Marking a fact changes which sides may see it, so that part reads again. */
-  const [marks, setMarks] = useState(0);
   const confirmation = useRef<HTMLParagraphElement>(null);
   useEffect(() => heading.current?.focus(), [link]);
   useEffect(() => {
@@ -203,21 +258,8 @@ export function SourcePanel({ link, about, canAnswer, fromBar = false, suggestio
           onShowHeld={() => void paperHold.showHeld()}
         />
       )}
-      {loaded.state === "open" && !mirror && loaded.found.fact && !loaded.found.withdrawn && MARKED.has(loaded.found.fact.node.kind) && (
-        <LifeMark
-          key={`life ${link}`}
-          id={loaded.found.fact.node.id}
-          life={loaded.found.fact.node.attributes?.life}
-          sinceWords={loaded.found.fact.node.attributes?.sinceWords}
-          onChanged={() => {
-            setMarks((n) => n + 1);
-            onChanged?.();
-          }}
-          onSessionEnded={onSessionEnded}
-        />
-      )}
       {loaded.state === "open" && <WhoMaySeeIt key={link} link={link} onSessionEnded={onSessionEnded} />}
-      {loaded.state === "open" && <ItsSide key={`side ${link} ${marks}`} link={link} onSessionEnded={onSessionEnded} />}
+      {loaded.state === "open" && <ItsSide key={`side ${link}`} link={link} onSessionEnded={onSessionEnded} />}
       {loaded.state === "open" && sourceOf(link, loaded.found) && <ForgetIt onForgotten={forgotten} key={`forget ${link}`} source={sourceOf(link, loaded.found)!} onSessionEnded={onSessionEnded} />}
       {!onHoldChanged && docId !== null && <PaperLiveRegions status={paperHold.panelStatus} alert={paperHold.panelAlert} />}
     </>
@@ -234,74 +276,6 @@ export function SourcePanel({ link, about, canAnswer, fromBar = false, suggestio
   );
 }
 
-const MARKED = new Set(["skill", "concept", "methodology", "project"]);
-type Life = "work" | "outside" | "both" | null;
-const LIVES: Array<{ life: Life; label: string }> = [
-  { life: "work", label: "Work" },
-  { life: "outside", label: "Outside work" },
-  { life: "both", label: "Both" },
-  { life: null, label: "Not said" },
-];
-
-/**
- * Whether a skill or a project is work, outside work or both, and since when
- * (rt-21). Only the owner says it. Marked outside work, it stays out of
- * resumes, job answers and every side about work.
- */
-function LifeMark({ id, life, sinceWords, onChanged, onSessionEnded }: { id: number; life: unknown; sinceWords: unknown; onChanged: () => void; onSessionEnded: () => void }) {
-  const [mark, setMark] = useState<Life>(LIVES.find((one) => one.life === life)?.life ?? null);
-  const [said, setSaid] = useState("");
-  const [problem, setProblem] = useState<string | null>(null);
-  const name = useId();
-  const save = async (what: { life: Life } | { since: string | null }, done: string) => {
-    setProblem(null);
-    setSaid("");
-    try {
-      await send("POST", "/api/facts/life", { id, ...what });
-      if ("life" in what) setMark(what.life);
-      setSaid(done);
-      onChanged();
-    } catch (error) {
-      if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
-      setProblem(error instanceof ApiError ? error.message : "Sosia could not keep that.");
-    }
-  };
-  return (
-    <section className="source-body seen-it" aria-labelledby={`${name}-h`}>
-      <h3 id={`${name}-h`}>Work or outside work</h3>
-      <fieldset>
-        <legend className="soft">Outside work stays out of resumes, job answers and your sides about work.</legend>
-        {LIVES.map((one) => (
-          <label key={one.label} className="seen-level">
-            <input type="radio" name={name} checked={mark === one.life} onChange={() => void save({ life: one.life }, `Saved: ${one.label}.`)} />
-            <span>{one.label}</span>
-          </label>
-        ))}
-      </fieldset>
-      <form
-        className="pick"
-        onSubmit={(event) => {
-          event.preventDefault();
-          const words = (event.currentTarget.elements.namedItem("since") as HTMLInputElement).value.trim();
-          void save({ since: words || null }, words ? "Saved, as your own word." : "Since when is not said any more.");
-        }}
-      >
-        <label htmlFor={`${name}-since`}>Since when</label>
-        <input id={`${name}-since`} name="since" defaultValue={typeof sinceWords === "string" ? sinceWords : ""} maxLength={200} placeholder="since 2009" autoComplete="off" />
-        <span className="rw-do">
-          <button type="submit" className="btn mo-press">
-            Save since when
-          </button>
-        </span>
-      </form>
-      {problem && <p role="alert">{problem}</p>}
-      <p aria-live="polite" aria-atomic="true" className="soft">
-        {said}
-      </p>
-    </section>
-  );
-}
-
 interface PanelPaperHold {
   info: PaperHoldAnswer | null;
   now: HoldNow;
@@ -311,56 +285,9 @@ interface PanelPaperHold {
   onShowWords: () => void;
 }
 
-/** A detail that is missing while a paper of it is held is not shown. That is not the same as not on file. */
-function certificateLine(of: { issuer: string | null; credentialId?: string | null; validFrom: string | null; validTo: string | null }, held: boolean | undefined): string {
-  const missing = held ? "not shown" : "not on file", first = held ? "Not shown" : "Not on file";
-  return [
-    `Giver: ${of.issuer ?? first}`,
-    ...(of.credentialId === undefined ? [] : [`Number: ${of.credentialId ?? first}`]),
-    `Earned ${of.validFrom ?? `date ${missing}`}`,
-    of.validTo ? `ran out in ${of.validTo}` : `Expiry ${missing}`,
-  ].join(" · ");
-}
-
 function Body({ link, found, paperHold, onSessionEnded }: { link: string; found: Opened; paperHold: PanelPaperHold | null; onSessionEnded: () => void }) {
   const [, kind, id, unit, place] = LINK.exec(link) ?? [];
   const isDocLink = /^sosia:document\/\d+/.test(link);
-  if (found.fact) {
-    const { node, evidence, certificates = [] } = found.fact;
-    return (
-      <div className="source-body">
-        <p className="soft">{node.kind}</p>
-        <h3>{node.name}</h3>
-        {node.summary && <p>{node.summary}</p>}
-        {node.kind === "certification" && <p>{certificateLine({ issuer: typeof node.attributes?.issuer === "string" ? node.attributes.issuer : null, credentialId: found.fact.certificate?.credentialId ?? null, validFrom: node.validFrom ?? null, validTo: node.validTo ?? null }, found.fact.notShown)}</p>}
-        {certificates.length > 0 && <ul aria-label="Certificates on file">{certificates.map(c => <li key={c.link}>{c.name} · {certificateLine(c, c.datesHeld)}</li>)}</ul>}
-        {found.fact.notShown && <p className="soft">One of its sources is held. What only that source says is not shown.</p>}
-        {found.withdrawn && <Mark tone="no">Withdrawn</Mark>}
-        {found.answer === "disputed" && (
-          <>
-            <Mark tone="ask">Disputed</Mark>
-            <p>These sources disagree: some say it, some say it is not so. It backs nothing until you settle it.</p>
-          </>
-        )}
-        {evidence.length === 0 && certificates.length === 0 ? (
-          <p className="soft">Nothing on file shows it yet. That does not mean no.</p>
-        ) : (
-          <ul className="passages" aria-label="Where it comes from">
-            {evidence.map((piece) => (
-              <li key={piece.id}>
-                <blockquote className="mo-exact">{piece.passage}</blockquote>
-                {piece.context?.map((context, i) => <p key={i} className="soft">{context}</p>)}
-                <p className="soft">
-                  {piece.sourceKind}: {piece.source}
-                  {piece.stance === "denies" ? " · says it is not so" : ""}
-                </p>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-    );
-  }
   if (found.held) {
     if (kind === "recording") {
       return <HeldRecording key={link} id={id!} turn={unit === "turn" ? Number(place) : null} date={found.date ?? null} reason={found.held} onSessionEnded={onSessionEnded} />;
@@ -403,7 +330,7 @@ function Body({ link, found, paperHold, onSessionEnded }: { link: string; found:
         {found.context?.map((context, i) => <p key={i} className="soft">{context}</p>)}
         <blockquote className="mo-exact">{found.evidence.passage}</blockquote>
         <p className="soft">
-          {found.evidence.source_kind}: {found.evidence.source}
+          {found.sourceName ?? sourceCalled(found.evidence.source, found.origin?.from === "recording")}
         </p>
         {/^sosia:document\/\d+#(?:line|slide)=\d+$/.test(found.evidence.source) && (
           <p>
@@ -558,145 +485,6 @@ function HeldRecording({ id, turn, date, reason, onSessionEnded }: { id: string;
         </>
       )}
     </div>
-  );
-}
-
-/**
- * Who may see this piece, for anybody but the owner (so-03): its level and
- * where that comes from, and the owner's choice. A skill starts described;
- * a client is asked "May we name them?". If Sosia cannot tell, nothing
- * shows: the rest of the source still opens.
- */
-function WhoMaySeeIt({ link, onSessionEnded }: { link: string; onSessionEnded: () => void }) {
-  const [answer, setAnswer] = useState<SeenAnswer | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
-  const [said, setSaid] = useState("");
-  const name = useId();
-
-  useEffect(() => {
-    let live = true;
-    get<SeenAnswer>("/api/seen", { link })
-      .then((found) => live && setAnswer(found))
-      .catch((error: unknown) => {
-        if (live && error instanceof ApiError && error.code === "session_ended") onSessionEnded();
-      });
-    return () => {
-      live = false;
-    };
-  }, [link, onSessionEnded]);
-
-  const choose = async (route: string, body: unknown, done: string) => {
-    setProblem(null);
-    setSaid("");
-    try {
-      setAnswer(await send<SeenAnswer>("PUT", route, body));
-      setSaid(done);
-    } catch (error) {
-      if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
-      setProblem(error instanceof ApiError ? error.message : "Sosia could not keep that choice.");
-    }
-  };
-
-  if (!answer) return null;
-  return (
-    <section className="source-body seen-it" aria-labelledby={`${name}-h`}>
-      <h3 id={`${name}-h`}>Who may see it</h3>
-      <fieldset>
-          <legend className="soft">For anybody but you. {seenFrom(answer)}</legend>
-          {SEEN_LEVELS.filter(level => !answer.skill || level.seen !== "public").map((level) => (
-            <label key={level.seen} className="seen-level">
-              <input
-                type="radio"
-                name={name}
-                value={level.seen}
-                checked={answer.seen === level.seen && !answer.again}
-                onChange={() => void choose("/api/seen/pieces", { link, seen: level.seen satisfies Seen }, `This piece: ${level.label}.`)}
-              />
-              <span>
-                <b>{level.label}</b> <span className="soft">{level.says}</span>
-              </span>
-            </label>
-          ))}
-          {answer.from === "piece" && (
-            <button type="button" className="btn mo-press" onClick={() => void choose("/api/seen/pieces", { link, seen: null }, answer.skill ? "This skill may be described again." : "This piece follows its source again.")}>
-              {answer.skill ? "Use the skill default" : "Follow its source"}
-            </button>
-          )}
-        </fieldset>
-      {answer.client && (
-        <p>
-          <button
-            type="button"
-            className={`o mo-press${answer.client.named ? " on" : ""}`}
-            aria-pressed={answer.client.named}
-            onClick={() => void choose("/api/seen/clients", { link, yes: !answer.client!.named }, answer.client!.named ? "This client is not named any more." : "This client may be named.")}
-          >
-            May we name them?
-          </button>{" "}
-          <span className="soft">{answer.client.named ? "Yes: answers may name them." : `Not yet: answers call them "a client".`}</span>
-        </p>
-      )}
-      {problem && <p role="alert">{problem}</p>}
-      <div className="visually-hidden" aria-live="polite" aria-atomic="true">
-        {said}
-      </div>
-    </section>
-  );
-}
-
-/**
- * The piece's side (so-17): its own, or its source's, and the other sides the
- * owner lets see it. A skill belongs to every side its mark allows. With no side made yet, or
- * if Sosia cannot tell, nothing shows: the rest of the source still opens.
- */
-function ItsSide({ link, onSessionEnded }: { link: string; onSessionEnded: () => void }) {
-  const [answer, setAnswer] = useState<(PieceSide & { sides: Side[] }) | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
-  const [said, setSaid] = useState("");
-  const name = useId();
-
-  useEffect(() => {
-    let live = true;
-    get<PieceSide & { sides: Side[] }>("/api/sides/piece", { link })
-      .then((found) => live && setAnswer(found))
-      .catch((error: unknown) => {
-        if (live && error instanceof ApiError && error.code === "session_ended") onSessionEnded();
-      });
-    return () => {
-      live = false;
-    };
-  }, [link, onSessionEnded]);
-
-  const choose = async (method: "PUT" | "POST", route: string, body: unknown, done: string) => {
-    setProblem(null);
-    setSaid("");
-    try {
-      await send(method, route, body);
-      setAnswer(await get<PieceSide & { sides: Side[] }>("/api/sides/piece", { link }));
-      setSaid(done);
-    } catch (error) {
-      if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
-      setProblem(error instanceof ApiError ? error.message : "Sosia could not keep that choice.");
-    }
-  };
-
-  if (!answer || answer.sides.length === 0) return null;
-  const { sides } = answer;
-  return (
-    <section className="source-body side-it" aria-labelledby={`${name}-h`}>
-      <h3 id={`${name}-h`}>Its side</h3>
-      <p className="soft">{pieceWhere(sides, answer)}</p>
-      <PieceSideChoice
-        piece={{ ...answer, title: "this piece" }}
-        sides={sides}
-        onSide={(side) => void choose("PUT", "/api/sides/pieces", { link, side }, side === null ? "This piece follows its source again." : `This piece: ${sideName(sides, side)}.`)}
-        onCross={(side, yes) => void choose("POST", "/api/sides/cross", { link, side: side.id, yes }, yes ? `${side.name} may see this piece.` : `This piece stays out of ${side.name}.`)}
-      />
-      {problem && <p role="alert">{problem}</p>}
-      <div className="visually-hidden" aria-live="polite" aria-atomic="true">
-        {said}
-      </div>
-    </section>
   );
 }
 

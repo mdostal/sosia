@@ -114,6 +114,8 @@ const sealed = (c: Ctx) => c.node.fate === "sealed" || Boolean(c.node.alsoSealed
 /** A paper of its own, or of a tie of it: held, or out of sight because the far end is. */
 const heldPaper = (c: Ctx) => sealed(c) || near(c.career, c.node.id).some((x) => x.tie.fate === "sealed" || x.tie.fate === "held" || (x.tie.fate === "paper" && x.o.fate === "held"));
 const openPaper = (c: Ctx) => c.node.fate === "paper" || near(c.career, c.node.id).some((x) => x.tie.fate === "paper" && !x.hidden);
+/** What names a role there names its employer too: one row in Jobs stands for both (finding 4). */
+const roleNamed = (c: Ctx) => c.node.kind === "employer" && near(c.career, c.node.id).some((x) => x.o.kind === "role" && !x.hidden && openPaper({ ...c, node: x.o }));
 const confirmed = (c: Ctx) => ["plain", "paper", "sealed"].includes(c.node.fate);
 
 type Line = Opened["groups"][number]["lines"][number];
@@ -235,7 +237,7 @@ const HEAD: Record<string, Rule[]> = {
     [/^you said yes to (\d+)$/i, (c) => c.n === (isTech(c.node.kind) ? seenUses(c).filter((x) => x.yes).length : lines(c.page!).filter((l) => l.state === "yes").length)],
     [/^(\d+) waits? for you$/i, (c) => c.n === (isTech(c.node.kind) ? seenUses(c).filter((x) => !x.yes).length + waitingAt(c, "used") : lines(c.page!).filter((l) => l.state === "waits" && !l.conflict).length)],
     [/^(\d+) held sources?, not shown$/i, (c) => heldPaper(c) && c.n === 1],
-    [/^(?:named by )?(\d+) sources?(?: so far)?$/i, (c) => openPaper(c) && c.n === 1],
+    [/^(?:named by )?(\d+) sources?(?: so far)?$/i, (c) => (openPaper(c) || roleNamed(c)) && c.n === 1],
     [/^only your own word$/i, (c) => c.node.fate !== "paper" && !heldPaper(c) && confirmed(c)],
     [/^no source on file$/i, (c) => c.node.fate !== "paper" && !heldPaper(c)],
     [/^a source is not shown$/i, heldPaper],
@@ -286,10 +288,10 @@ const ROWS: Record<string, Rule[]> = {
   "cert earned": [dateSaid, [/^Not on file$/, noDate(false, "from")], [/^Not shown$/, noDate(true, "from")]],
   "cert runs out": [[/^Ran out (?:\w{3} )?\d{4}$/, (c) => ownDate(c, "to")], dateSaid, [/^Not on file$/, (c) => c.node.to === "going" || noDate(false, "to")(c)], [/^Not shown$/, (c) => (c.node.to === "going" && heldPaper(c)) || noDate(true, "to")(c)]],
   "cert sources": [
-    [/^1(?: The certificate itself is not on file\.)?$/, openPaper],
-    [/^Your own word The certificate itself is not on file\.$/, (c) => !openPaper(c) && !heldPaper(c) && confirmed(c)],
-    [/^Not on file The certificate itself is not on file\.$/, (c) => !openPaper(c) && !heldPaper(c) && !confirmed(c)],
-    [/^Not shown The certificate itself is not on file\.$/, (c) => !openPaper(c) && heldPaper(c)],
+    [/^1(?: no paper)?$/, openPaper],
+    [/^Your own word no paper$/, (c) => !openPaper(c) && !heldPaper(c) && confirmed(c)],
+    [/^Not on file no paper$/, (c) => !openPaper(c) && !heldPaper(c) && !confirmed(c)],
+    [/^Not shown no paper$/, (c) => !openPaper(c) && heldPaper(c)],
   ],
   when: [
     dateSaid,
@@ -317,7 +319,8 @@ const PLAIN: Record<string, RegExp> = {
   "pg-src-head": /^#?N, line #(?:(?:(?: #)? lines? here)|Says no)?$/,
   "pg-src-text": /^N$/,
   "pg-ties": /^(?:A client (?:at|of) (?:your role )?N|Used at # jobs?: N|Used in: (?:your role )?N)(?: ?that you used it here waits for your yes)?(?:(?:,|,? at| and)(?: your role)? N(?: ?that you used it here waits for your yes)?)*$/,
-  "job title": /^N(?:, N)*$/,
+  // One row for an employer: its latest role, and how many there are.
+  "job title": /^N(?:, N)*(?: \(# roles\))?$/,
   "pg-body": /^(?:(?:Number|Given by) Not shown|(?:(?:Earned|Ran out|Runs out) D|(?:From your time there|(?:Number |Given by )?N)(?: ?\([\w ]+\))?(?: (?:(?:Your role|A project|A client|Field|Deployment|School|Course|Milestone)(?: · )?)?(?:At N(?: and N)*)?)?(?: (?:some time in |from |since |until )?D(?: to D|, still going)?)?)(?: ?(?:Yes|You said no|that (?:it belongs to this job|you used it here|they were a client here) waits for your yes))?(?: ?#)?)$/,
 };
 

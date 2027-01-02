@@ -187,6 +187,12 @@ select {
   color: var(--ink);
 }
 
+/* A hint in an empty field is read too: soft is 4.5:1 on paper and lift, in light and dark. */
+::placeholder {
+  color: var(--soft);
+  opacity: 1;
+}
+
 .btn {
   display: inline-flex;
   align-items: center;
@@ -2588,11 +2594,13 @@ fieldset.seen-it {
   border: 0;
 }
 
-.seen-level input[type="checkbox"] {
+.seen-level input:is([type="checkbox"], [type="radio"]) {
   flex: none;
   width: 20px;
   height: 20px;
   margin: 2px 0 0;
+  min-height: 0;
+  padding: 0;
   accent-color: var(--twin);
   align-self: flex-start;
 }
@@ -6132,6 +6140,69 @@ html:has(.yu-axis) {
   border-radius: var(--radius-small);
 }
 
+/* Names in a line: what was used, and for whom. */
+.pg-list.is-names {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-4);
+}
+
+.is-names > .pg-line {
+  flex: 0 1 auto;
+  min-width: 0;
+  padding: 0;
+  border-bottom: 0;
+}
+
+.is-names > .pg-line:has(> .pg-inline-src) {
+  flex-basis: 100%;
+}
+
+.is-names > .pg-line .pg-row {
+  padding: 2px 0;
+}
+
+.is-names > .pg-line .pg-line-end {
+  margin-left: var(--space-1);
+}
+
+.pg-marks {
+  margin-top: var(--space-4);
+  border-top: 1px solid var(--line);
+}
+
+/* State and numbers stand at the right edge, as drawn. */
+.pg-list:not(.is-names) > .pg-line > .pg-row > .pg-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--space-2);
+}
+
+.pg-list:not(.is-names) > .pg-line > .pg-row > .pg-body > .pg-line-end {
+  margin-left: auto;
+}
+
+.pg-list:not(.is-names) > .pg-line > .pg-row > .pg-body > .pg-note {
+  margin-left: 0;
+}
+
+.pg-list:not(.is-names) > .pg-line > .pg-row > .pg-body > .pg-built-line {
+  order: 2;
+  flex-basis: 100%;
+}
+
+/* Up to a phone's width: beside the name, with the years under it. */
+@container pg (max-width: 34rem) {
+  .pg-list:not(.is-names) > .pg-line > .pg-row > .pg-body > :is(.pg-a, .pg-name) {
+    flex: 1 1 50%;
+  }
+
+  .pg-list:not(.is-names) > .pg-line > .pg-row > .pg-body > :is(.pg-dates, .pg-note) {
+    order: 1;
+  }
+}
+
 .pg-line.pg-under {
   padding-left: var(--space-6);
 }
@@ -6210,9 +6281,18 @@ html:has(.yu-axis) {
 }
 
 .pg-dates {
+  /* One box: a range goes to the next line whole. */
+  display: inline-block;
   font-size: var(--text-sm);
   color: var(--soft);
   font-variant-numeric: lining-nums;
+}
+
+/* The box swallows the blank before it. */
+.is-names .pg-dates,
+.pg-sub-list .pg-dates,
+.pg-sources .pg-dates {
+  margin-left: var(--space-1);
 }
 
 .pg-note {
@@ -9883,6 +9963,11 @@ main:has(.jg) {
 }
 .rec-list-col {
   min-width: 0;
+  /* Its own column beside a long page: the row that is open stays in sight. */
+  position: sticky;
+  top: var(--space-4);
+  max-height: calc(100vh - 2 * var(--space-4));
+  overflow-y: auto;
   border-top: 1px solid var(--line);
 }
 .rec-list {
@@ -9926,6 +10011,34 @@ main:has(.jg) {
   color: var(--soft);
   line-height: 1.35;
   overflow-wrap: anywhere;
+}
+/* On a phone a fact's values stand in a line with their labels, as in the blocks of the other tabs. */
+@media (max-width: 760px) {
+  .record .table tbody tr:not(.rec-inline-row) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 var(--space-4);
+  }
+  .record .table tbody th[scope="row"] {
+    flex-basis: 100%;
+  }
+  .record .table tbody tr:not(.rec-inline-row) > td {
+    display: inline-flex;
+    gap: var(--space-2);
+    width: auto;
+    padding: 2px 0;
+  }
+  .record .table tbody tr:not(.rec-inline-row) > td:empty {
+    display: none;
+  }
+  .record .table .rec-inline-row > td {
+    display: block;
+    padding: 0;
+  }
+}
+/* A range of dates goes to the next line whole. */
+.rec-list-sub > span {
+  display: inline-block;
 }
 .rec-list-meta {
   display: flex;
@@ -10157,6 +10270,23 @@ main:has(.jg) {
 .rec-block-open {
   margin-top: 10px;
 }
+/* One frame: the row's own. */
+.rec-block-open > .opened.pg,
+.source.is-page > .opened.pg {
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+.rec-alone {
+  margin-bottom: var(--space-6);
+}
+.rec-held-others {
+  margin: var(--space-3) 0 var(--space-6);
+  padding-left: 18px;
+  color: var(--soft);
+  font-size: var(--text-sm);
+}
 
 .rec-more-bar {
   display: flex;
@@ -10237,9 +10367,16 @@ main:has(.jg) {
     flex: 0 0 auto;
     width: 100%;
   }
+  /* Short and plain: what a row says stands in a line, each with its word. */
+  .rec-block-dl {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px var(--space-4);
+  }
   .rec-block-dl div {
-    grid-template-columns: 1fr;
-    gap: 1px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 6px;
   }
 }
 

@@ -7,7 +7,7 @@
 import type { DatabaseSync } from "node:sqlite";
 
 import { factsShown } from "./fact-shown.ts";
-import { sourceKeyOf } from "./distinct-sources.ts";
+import { NO_PAPER, sourceKeyOf } from "./distinct-sources.ts";
 import { type FactDates, readWrittenDate } from "./graph/dates.ts";
 import { careerNodeKey, datesOfRow, severalEmployers } from "./graph/index.ts";
 import { checkedDate } from "./graph/life.ts";
@@ -130,7 +130,6 @@ const WORKS: ReadonlySet<string> = new Set<CareerNodeKind>(["role", "project", "
 const NOWHERE: Time = { from: null, to: null, end: "unknown", draw: "none" };
 const PAPER = /^sosia:document\/\d+(#(?:line|slide)=\d+)?$/;
 const SOURCE_LINK = /^(?:sosia:|https?:)/;
-const INTERNAL_SOURCE = /^sosia:(?:suggestion|fact)\//;
 const link = (fact: number): string => `sosia:fact/${fact}`;
 
 const ISO_DATE_CACHE = new Map<string, boolean>();
@@ -942,14 +941,14 @@ function told(said: readonly StandingEdgeEvidence[], sourceKey: (source: string,
   if (said.length === 0) return { sources: 0, paper: null };
   if (said.length === 1) {
     const one = said[0]!;
-    if (INTERNAL_SOURCE.test(one.source)) return { sources: 0, paper: null };
+    if (NO_PAPER.test(one.source)) return { sources: 0, paper: null };
     return { sources: 1, paper: PAPER.test(one.source) ? one.source : `sosia:evidence/${one.id}` };
   }
   let bestLink: string | null = null, bestRank = 4, bestId = Infinity;
   const identities = new Set<string>();
   for (let i = 0; i < said.length; i += 1) {
     const one = said[i]!;
-    if (INTERNAL_SOURCE.test(one.source)) continue;
+    if (NO_PAPER.test(one.source)) continue;
     identities.add(sourceKey(one.source, one.kind));
     const linkStr = PAPER.test(one.source) ? one.source : `sosia:evidence/${one.id}`;
     const rank = linkRank(linkStr);

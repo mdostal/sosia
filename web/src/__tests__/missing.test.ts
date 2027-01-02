@@ -12,7 +12,7 @@ const NEGATIVE = /not on file|no source|not tied|nothing else|own word|no paper|
 const ALLOWED: Record<string, RegExp[]> = {
   // Explains the words themselves, under the list; it says nothing of any one thing.
   // The last one is #299's: how many facts are hidden, on the Held tab, naming none.
-  "screens/Record.tsx": [/“Not on file” does not mean no/, /That does not mean there were none\./, /not shown because of what is held\./],
+  "screens/Record.tsx": [/“Not on file” does not mean no/, /That does not mean there were none\./, /not shown because of what is held\./, /No paper is held\./],
   // The words of the charts and the marks (rt-49), which have no presence; the page's head passes `quiet` and replaces them.
   "parts/explain-words.ts": [
     /const none = p\.quiet \? "" : "only your own word";/,

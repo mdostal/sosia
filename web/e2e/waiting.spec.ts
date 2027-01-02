@@ -60,7 +60,10 @@ test("a yes shows on the record at once", async ({ page, serve }) => {
   await expect(one).toContainText("It is on your record now.");
   await one.getByRole("link", { name: "See it on the record" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Everything on file" })).toBeVisible();
-  await expect(technology(page, SUGGESTED[0]!)).toContainText("Yes");
+  // The link opens the thing's own page, with its row beside it.
+  await expect(page.locator("article.opened.pg")).toContainText("You said yes");
+  await expect(page.locator(".rec-list-btn[aria-current='true']")).toContainText(SUGGESTED[0]!);
+  await expect(page.locator(".rec-list-btn[aria-current='true']")).toContainText("Yes");
   await page.goBack();
   await expect(page.getByRole("heading", { level: 1, name: /wait for your yes/ })).toBeVisible();
 });

@@ -29,6 +29,7 @@ export interface OpenedLine {
   from: string | null;
   to: string | null;
   sources: number[];
+  ownWord?: boolean;
   conflict?: Question;
   endDisputed?: boolean;
   /** Of a project: the first line of what was built. */
@@ -86,6 +87,7 @@ export interface Opened {
   /** `against`: it says no to what its number stands at. */
   numbered: Array<QuestionPlace & { n: number; also: QuestionPlace[]; against?: true }>;
   held: number;
+  withdrawn?: boolean;
   /** The opened thing itself: its row of the list, and what is tied to it. */
   head?: {
     sources: number;

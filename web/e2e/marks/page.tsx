@@ -162,7 +162,7 @@ function Chart() {
       </div>
       <button type="button" className="btn">After</button>
       <div className="t-tall" />
-      {open && <SourcePanel key={open} link="sosia:fact/1" about={piece(open)} canAnswer={canAnswer} onClose={close} onSessionEnded={() => {}} />}
+      {open && <SourcePanel key={open} link="sosia:evidence/1" about={piece(open)} canAnswer={canAnswer} onClose={close} onSessionEnded={() => {}} />}
     </main>
   );
 }

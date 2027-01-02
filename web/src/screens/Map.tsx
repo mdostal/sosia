@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { ApiError, get, send, type Connection, type HardlyShown, type PieceState, type Reason, type Status, type Theme } from "../api.ts";
+import { sourceCalled } from "../parts/card-words.ts";
 import { getStatus, whyNotOpen } from "../parts/cannot-open.ts";
 import { fontSize, GAP, layout, MAX_WORDS, NARROW, pill, WIDE, WIDE_FROM, type Layout, type Placed } from "../parts/layout.ts";
 import { Mark, SureMark } from "../parts/Marks.tsx";
@@ -50,10 +51,7 @@ function joined(c: Connection): string {
 }
 
 /** The name of where it came from: a recording reads as one, a document by its name. */
-function sourceName(source: string): string {
-  const recording = /^sosia:recording\/(\d+)/.exec(source);
-  return recording ? `recording ${recording[1]}` : source;
-}
+const sourceName = ({ source, sourceName: name }: { source: string; sourceName?: string | null }): string => name ?? sourceCalled(source).replace(/^(Recording|A paper|Your own word)/, (word) => word.toLowerCase());
 
 function edgeSureState(state: PieceState): SureState {
   if (state === "yes") return "yes";
@@ -64,9 +62,9 @@ function edgeSureState(state: PieceState): SureState {
 }
 
 function reasonSays(reason: Reason): string {
-  if (reason.why === "same passage") return `In the same passage of ${sourceName(reason.source)}${reason.date ? `, ${day(reason.date)}` : ""}`;
-  if (reason.why === "within 10 turns") return `${plural(reason.turns, "turn")} apart in ${sourceName(reason.source)}${reason.date ? `, ${day(reason.date)}` : ""}`;
-  if (reason.why === "same document") return `In the same document, ${sourceName(reason.source)}`;
+  if (reason.why === "same passage") return `In the same passage of ${sourceName(reason)}${reason.date ? `, ${day(reason.date)}` : ""}`;
+  if (reason.why === "within 10 turns") return `${plural(reason.turns, "turn")} apart in ${sourceName(reason)}${reason.date ? `, ${day(reason.date)}` : ""}`;
+  if (reason.why === "same document") return `In the same document, ${sourceName(reason)}`;
   if (reason.why === "edge") {
     const base = `On file: ${reason.relation.replace(/_/g, " ")}${reason.rationale ? `. ${reason.rationale}` : ""}`;
     return reason.state ? base : `${base} (${reason.confirmation.replace(/_/g, " ")})`;
@@ -531,7 +529,7 @@ function Moments({ theme, onOpen }: { theme: Theme; onOpen: OnOpen }) {
       {theme.moments.slice(0, 12).map((m, i) => (
         <li key={`${m.link} ${i}`}>
           <SourceLink link={m.link} onOpen={onOpen}>
-            {sourceName(m.source)}
+            {sourceName(m)}
           </SourceLink>
           <span className="soft">
             {" "}
@@ -776,7 +774,7 @@ function HardlyShownPanel({ hidden, mirror, onChange, onOpen, onSessionEnded }: 
                 {skill.moments.slice(0, 6).map((m, i) => (
                   <li key={`${m.link} ${i}`}>
                     <SourceLink link={m.link} onOpen={onOpen}>
-                      {sourceName(m.source)}
+                      {sourceName(m)}
                     </SourceLink>
                     <span className="soft"> · {m.date ? day(m.date) : "no date"}</span>
                   </li>

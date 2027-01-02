@@ -46,12 +46,13 @@ test("headings are in Alegreya and the text in Alegreya Sans, served by the wind
   expect(await licence.text()).toContain("SIL OPEN FONT LICENSE Version 1.1");
 });
 
-test("a waiting fact opens its source", async ({ page, serve }) => {
+test("a waiting fact opens its page", async ({ page, serve }) => {
   await openWindow(page, await serve("demo"));
   await counts(page);
   const waiting = page.getByRole("list", { name: "Waiting for your yes" }).getByRole("button").first();
   await waiting.click();
-  const source = page.getByRole("complementary", { name: "Source" });
+  // A fact has one page, the drawn one (finding 2 of the visual check): here it stands over the margin.
+  const source = page.getByRole("complementary", { name: "Opened" });
   await expect(source).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(source).toBeHidden();
@@ -186,7 +187,9 @@ test("record text that looks like HTML stays text", async ({ page, serve }) => {
   const item = page.getByRole("button", { name: /^(?!Yes, |No, ).*Brazing/ });
   await expect(item).toContainText('<img src=x onerror="window.__pwned=1">Brazing');
   await item.click();
-  const source = page.getByRole("complementary", { name: "Source" });
+  const source = page.getByRole("complementary", { name: "Opened" });
+  // The quote stands under its number.
+  await source.getByRole("region", { name: /^Where it is written/ }).getByRole("button").first().click();
   await expect(source).toContainText("<script>window.__pwned=2</script>");
   await expect(source).toContainText('<b onclick="window.__pwned=3">said</b> in a note');
   expect(await page.evaluate(() => (window as unknown as { __pwned?: number }).__pwned)).toBeUndefined();

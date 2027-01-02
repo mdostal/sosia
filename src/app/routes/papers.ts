@@ -2,6 +2,7 @@
 // listing held papers in drawn order (ten a page), and local-only "Show it to me" for a held paper.
 import fs from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import type { DatabaseSync } from "node:sqlite";
 
 import { z } from "zod";
 
@@ -9,7 +10,8 @@ import type { HeldPapersAnswer, HoldChoiceAnswer, HoldReason, PaperHoldAnswer, S
 import { twinDbPath } from "../../home.ts";
 import { slideNumbers } from "../../material/slides.ts";
 import { hiddenFacts } from "../../hidden-facts.ts";
-import { documentHeld, heldPaperDetails, paperHold } from "../../paper-held.ts";
+import { evidenceHolds } from "../../evidence-held.ts";
+import { DOCUMENT_SOURCE, documentHeld, documentHolds, heldPaperDetails, paperHold } from "../../paper-held.ts";
 import { holdPaper, paperLookProgress, releasePaper } from "../../paper-hold.ts";
 import { DOCUMENT_LINES_MAX } from "../../twin.ts";
 import { AppError, badRequest, decisionError, fail, json, notFound, readJson, withTwin } from "../http.ts";
@@ -51,13 +53,27 @@ function rankOf(reason: HoldReason | null): number {
   return 3;
 }
 
+/** How many pieces of evidence each held paper keeps back, and the others that are held, by why. Numbers only, none of their words. */
+function passagesHeld(db: DatabaseSync): { papers: Map<number, number>; others: Map<string, number> } {
+  const holds = evidenceHolds(db), paper = documentHolds(db), papers = new Map<number, number>(), others = new Map<string, number>();
+  for (const row of db.prepare("SELECT id, source FROM career_evidence").all() as Array<{ id: number; source: string }>) {
+    const why = holds(row);
+    if (why === null) continue;
+    const id = Number(DOCUMENT_SOURCE.exec(row.source)?.[1]);
+    if (id && paper(id) !== null) papers.set(id, (papers.get(id) ?? 0) + 1);
+    else others.set(why, (others.get(why) ?? 0) + 1);
+  }
+  return { papers, others };
+}
+
 const compareHeld = (a: { rank: number; id: number }, b: { rank: number; id: number }): number => a.rank - b.rank || a.id - b.id;
 
 /**
  * - POST /api/papers/hold { document }    -> { link, held }
  * - POST /api/papers/release { document } -> { link, held }
  * - GET  /api/papers/hold?document=N      -> { state, by, reason, link, name }
- * - GET  /api/papers/held?after=          -> { look, held, items, next } (10 per page, drawn order)
+ * - GET  /api/papers/held?after=&passages= -> { look, held, items, next } (10 per page, drawn order); passages=1 adds
+ *                                              how many passages each keeps back, and those held for another reason
  * - GET  /api/papers/show?document=N      -> ShownPaper (local owner at this computer only; 403 for paired device)
  */
 export async function papersRoute(
@@ -113,11 +129,12 @@ export async function papersRoute(
         .sort(compareHeld);
       const left = after ? all.filter((item) => compareHeld(item, after) > 0) : all;
       const page = left.slice(0, PAGE);
-      const last = page.at(-1), hidden = hiddenFacts(db);
+      const last = page.at(-1), hidden = hiddenFacts(db), back = searchParams.get("passages") === "1" ? passagesHeld(db) : null;
       return {
         look,
         held: all.length,
-        items: page.map(({ id, name, state, by, reason }) => ({ link: `sosia:document/${id}`, name, state, by, reason, hiddenFacts: hidden.by.get(`sosia:document/${id}`) ?? 0 })),
+        items: page.map(({ id, name, state, by, reason }) => ({ link: `sosia:document/${id}`, name, state, by, reason, hiddenFacts: hidden.by.get(`sosia:document/${id}`) ?? 0, ...(back ? { passages: back.papers.get(id) ?? 0 } : {}) })),
+        ...(back && !after ? { others: [...back.others].map(([why, passages]) => ({ why, passages })) } : {}),
         next: left.length > PAGE && last ? `${last.rank}.${last.id}` : null,
       };
     });

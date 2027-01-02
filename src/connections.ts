@@ -9,7 +9,7 @@
 import type { DatabaseSync } from "node:sqlite";
 
 import { type FactsShown, factsShown } from "./fact-shown.ts";
-import { sourceKeyOf } from "./distinct-sources.ts";
+import { OWN_TYPING, sourceKeyOf } from "./distinct-sources.ts";
 
 import { endOfPeriod, listCareerNodes, RATIONALE_RELATIONS, type CareerEdgeRelation, type CareerNode, type CareerNodeKind, type ConfirmationState } from "./graph/index.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
@@ -103,6 +103,8 @@ interface Options {
   until?: string;
   /** Filter evidence before choosing a representative of identical documents. */
   visible?: (link: string) => boolean;
+  /** Counts what the owner said themselves as a source. A neighbour's answer does; the owner's own map does not. */
+  ownWord?: boolean;
 }
 
 interface Mention {
@@ -236,6 +238,8 @@ function gather(db: DatabaseSync, opts: Options): { nodes: Map<number, CareerNod
     if (evidenceHeld(row) !== null) continue;
     // Accepting a suggestion also writes the owner's yes. It adds proof, but the passage already counts.
     if (row.source_kind === "owner" && /^sosia:suggestion\/\d+$/.test(row.source)) continue;
+    // The owner is no source on their own map. Who asks for a neighbour still counts it (`ownWord`).
+    if (!opts.ownWord && OWN_TYPING.test(row.source)) continue;
     const originKey = `${row.source_kind}\u0000${row.source}`;
     let origin = origins.get(originKey);
     if (!origin) origins.set(originKey, (origin = originOf(db, { source: row.source, sourceKind: row.source_kind })));

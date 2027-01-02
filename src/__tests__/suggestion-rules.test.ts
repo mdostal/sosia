@@ -267,7 +267,7 @@ it('a certificate card shows the dates its own file gives', () => {
     addOwnFact(home, { do: 'fact', kind: 'certification', name: 'Kiln Safety', issuer: 'Guild', from: '2020-01', to: '2023-01' });
     offer({ do: 'fact', kind: 'certification', name: 'Kiln Safety', issuer: 'Guild', from: '2020', to: '2023' });
     const card = read(db => careerCards(db).cards.find(c => c.of === 'giver' && c.employer === 'Guild'))!;
-    expect(card.lines[0]).toMatchObject({ kind: 'certification', name: 'Kiln Safety', from: [{ at: '2020-01', sources: 2 }], to: [{ at: '2023-01', sources: 2 }] });
+    expect(card.lines[0]).toMatchObject({ kind: 'certification', name: 'Kiln Safety', from: [{ at: '2020-01', sources: 1 }], to: [{ at: '2023-01', sources: 1 }] }); // The owner typed the other one: their own word is no source.
     accept(home, [waiting()[0]!.id]);
     expect(read(db => db.prepare("SELECT valid_from,valid_to FROM career_nodes WHERE kind='certification' AND name='Kiln Safety'").all())).toEqual([{ valid_from: '2020-01', valid_to: '2023-01' }]);
 });

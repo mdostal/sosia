@@ -30,6 +30,8 @@ export interface HeldPaperItem extends Hold {
   name: string;
   /** How many facts show nowhere while it is held. */
   hiddenFacts?: number;
+  /** With `passages=1`: how many pieces of evidence it keeps back. */
+  passages?: number;
 }
 
 /** GET /api/papers/held?after= */
@@ -38,6 +40,8 @@ export interface HeldPapersAnswer {
   held: number;
   items: HeldPaperItem[];
   next: string | null;
+  /** With `passages=1`, on the first page: evidence held for another reason than its paper, by why. */
+  others?: Array<{ why: string; passages: number }>;
 }
 
 /** POST /api/papers/hold and POST /api/papers/release */

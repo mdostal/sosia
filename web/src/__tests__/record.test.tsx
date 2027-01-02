@@ -10,7 +10,7 @@ import { expiryWords } from "../parts/dates.ts";
 import { Record } from "../screens/Record.tsx";
 import { Recording } from "../screens/Recording.tsx";
 import { Waiting } from "../screens/Waiting.tsx";
-import { fakeServer, fact, STATUS, type Routes } from "./fake-server.ts";
+import { fakeServer, fact, STATUS, type Routes, openedFact } from "./fake-server.ts";
 
 beforeEach(() => sessionStorage.setItem("sosia-key", "test-key"));
 afterEach(() => {
@@ -502,9 +502,9 @@ describe("the record", () => {
       }),
     );
     render(<Record open="sosia:fact/1" onSessionEnded={() => {}} />);
-    const panel = await screen.findByRole("complementary", { name: "Source" });
-    expect(await within(panel).findByText(/GigRadar owns this/)).toBeTruthy();
-    expect(within(panel).getByText(/Change it in GigRadar/)).toBeTruthy();
+    // The record says it once, above everything that is opened in it.
+    expect(await screen.findByRole("note", { name: "Copy of GigRadar" })).toBeTruthy();
+    expect(await screen.findByRole("article", { name: "Wheel truing" })).toBeTruthy();
   });
 });
 
