@@ -185,6 +185,8 @@ const NO = /\b(?:no|nope|wrong|never|not (?:mine|me|true|right)|someone else|som
 const UNSURE = /\b(?:maybe|perhaps|probably|unsure|not sure|no idea|guess|don'?t know|do not know|can'?t say|depends)\b/;
 /** Words that turn a level around ("not expert"). */
 const NOT = /\b(?:not|never|no|hardly|barely)\b|n't\b/;
+/** Words that put a name off; it stays waiting. */
+const LATER = /\b(?:skip(?:s|ped|ping)?|later|not now)\b/;
 const EVERY = /\b(?:all|every|each|them|these|those|both|everything|the rest|the others|others|rest)\b/;
 const PIECES = /[.;,!?\n]+|\b(?:but|while|whereas|except|apart from)\b/;
 /** Places in the question's list ("the first", "the 2nd", "the last"), in the order the question named them. */
@@ -290,6 +292,13 @@ function readAnswer(answer: string, groups: readonly Group[]): { got: Map<Group,
     }
     for (const group of named) heard.add(group);
     const value = valueOf(piece, asks);
+    // "Skip Rust", "Rust later": what is named here, and what waited for a value, takes none.
+    if (LATER.test(piece)) {
+      close(named);
+      // A value beside it, for nobody named ("the rest basic later"), cannot be placed.
+      if (!named.length && value !== null) stray = true;
+      continue;
+    }
     if (named.length) {
       if (value === null) {
         if (NOT.test(piece)) close(named);

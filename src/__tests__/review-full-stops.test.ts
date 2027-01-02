@@ -113,22 +113,46 @@ describe("the review's examples", () => {
   });
 });
 
+describe("skip, later and not now", () => {
+  it("leave the name waiting for good, and close what waited for a value", () => {
+    check(talk("level", ["Rust", "Zig", "Go"]), [
+      ...["Skip Rust, Zig expert", "Rust later. Zig expert", "Rust not now, Zig expert", "Rust. Later. Zig expert", "Rust, skip, Zig expert", "Rust. not now. Zig expert"].map((a) => [a, { Zig: "expert" }] as const),
+      ["Skip Rust, the rest basic", { Zig: "entry", Go: "entry" }],
+      ["Rust later, all basic", { Zig: "entry", Go: "entry" }],
+      ["Skipping Rust. Rust expert. Zig basic", { Zig: "entry" }],
+      ["Rust expert later, Zig basic", { Zig: "entry" }],
+      // Who a value beside "later" is for cannot be told, so nothing else is taken from it.
+      ["Zig expert, the rest basic later", { Zig: "expert" }],
+      // Names listed with no word between them go on sharing the value.
+      ["Rust and Zig expert", { Rust: "expert", Zig: "expert" }],
+      ["Rust, Zig: expert", { Rust: "expert", Zig: "expert" }],
+      ["Rust. Zig. expert", { Rust: "expert", Zig: "expert" }],
+    ]);
+    check(talk("yes", ["Bridge survey", "Shop lead"]), [
+      ["Skip Bridge survey, Shop lead yes", { "Shop lead": "yes" }],
+      ["Bridge survey later. Yes to all", { "Shop lead": "yes" }],
+      ["Bridge survey, not now, Shop lead no", { "Shop lead": "no" }],
+    ]);
+  });
+});
+
 // Generated answers, each built from clauses, against a plain rule of what may be stored. The rule
 // reads the clauses, not the text, and uses nothing from review.ts.
-type Clause = { name?: string; value?: string; negated?: boolean; rest?: boolean; text: string };
+type Clause = { name?: string; value?: string; closes?: boolean; rest?: boolean; text: string };
 
 function mayStore(clauses: readonly Clause[]): (name: string) => Set<string> {
   const own = new Map<string, Set<string>>(), written = new Set<string>(), closed = new Set<string>(), rest = new Set<string>();
   let pending: string[] = [];
-  for (const { name, value, negated, rest: theRest } of clauses) {
+  for (const { name, value, closes, rest: theRest } of clauses) {
     if (name) written.add(name);
     const these = name ? [...pending, name] : pending;
-    if (value) {
+    // A negation without a value, "skip", "later" and "not now" close: nothing is taken for these, then or afterwards.
+    if (closes) {
+      for (const one of these) closed.add(one);
+      pending = [];
+    } else if (value) {
       for (const one of these) own.set(one, (own.get(one) ?? new Set<string>()).add(value));
       if (theRest) rest.add(value);
-      pending = [];
-    } else if (negated) {
-      for (const one of these) closed.add(one);
       pending = [];
     } else pending = these; // A name alone waits for the value that follows: "Rust, Zig: expert".
   }
@@ -137,6 +161,7 @@ function mayStore(clauses: readonly Clause[]): (name: string) => Set<string> {
 
 const VALUES = { level: [["expert", "expert"], ["advanced", "advanced"], ["intermediate", "intermediate"], ["basic", "entry"]], yes: [["yes", "yes"], ["no", "no"]] } as const;
 const NEGATIONS = { level: ["no", "never used", "wasn't me", "I hardly know it"], yes: ["wasn't me", "didn't happen", "is not my company"] } as const;
+const LATER = ["later", "skip", "not now"] as const;
 const JOINS = [", ", ". ", "; ", ".", "? ", "... ", "\n"];
 const WRAPS = [["", ""], ["", ""], ["", ""], ["(", ")"], ['"', '"'], ["[", "]"], ["(", ".)"], ['"', '."']] as const;
 
@@ -150,15 +175,19 @@ describe("generated answers", () => {
     const pick = <T>(list: readonly T[]): T => list[(seed = (seed * 48271) % 2147483647) % list.length]!;
     const clause = (): Clause => {
       const name = pick(names), [word, value] = pick<readonly [string, string]>(VALUES[mode]), negation = pick(NEGATIONS[mode]);
+      const later = pick(LATER);
       return pick<Clause>([
         { name, value, text: `${name} ${word}` },
         { name, value, text: `${name} ${word}` },
         { name, text: name },
-        { name, text: `${name} ${pick(["later", "skip"])}` },
-        { name, negated: true, text: `${name} ${negation}` },
+        { name, closes: true, text: pick([`${name} ${later}`, `${later} ${name}`]) },
+        { name, closes: true, text: `${name} ${negation}` },
+        { name, closes: true, text: `${name} ${word} ${later}` },
         { value, text: word },
-        { negated: true, text: negation },
+        { closes: true, text: negation },
+        { closes: true, text: later },
         { value, rest: true, text: `the rest ${word}` },
+        { closes: true, text: `the rest ${later}` },
       ]);
     };
     let count = 0;
