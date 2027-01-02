@@ -17,10 +17,17 @@ import type {
   AutoLook,
   AutoNoticeInfo,
   AutoPass,
+  AutoRated,
+  AutoRatedBack,
+  AutoRating,
+  AutoReason,
   AutoSetResult,
   AutoSettings,
   AutoUndo,
   AutoWhich,
+  JudgeHand,
+  JudgeLine,
+  JudgeRest,
   LeftLine,
   LeftOut,
   LeftOutWhy,
@@ -50,13 +57,16 @@ import { datesOf } from "./graph/dates.ts";
 import { careerNodeKey, type CareerEdgeRelation } from "./graph/index.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
 import { bylinedBySomeoneElse, type HardlyShownChoices, readHardlyShown } from "./hardly-shown.ts";
-import { evidenceHolds, evidenceSetAside } from "./held.ts";
-import { getMeta, openTwin, setMeta, TWIN_APPLICATION_ID, TWIN_FORMAT, twinDbPath } from "./home.ts";
+import { evidenceHolds, evidenceSetAside, indexEvidence } from "./held.ts";
+import { getMeta, LESSONS_FILE, openTwin, setMeta, TWIN_APPLICATION_ID, TWIN_FORMAT, twinDbPath } from "./home.ts";
+import { joinedInto } from "./joined.ts";
+import { idsIn, piecesIn } from "./gone-pieces.ts";
+import { piecesThatGo } from "./own-marks.ts";
 import { alive, BusyError } from "./lock.ts";
 import { stripHiddenHtml } from "./material/suggest.ts";
 import { documentPageUrl, ownDocumentText } from "./material/text-identity.ts";
 import { PASSES_OPEN } from "./passes-open.ts";
-import { type Holds, sourceHolds } from "./recording-hold.ts";
+import { type Holds, pastHolds, sourceHolds } from "./recording-hold.ts";
 import {
   type Change,
   DecisionError,
@@ -66,8 +76,15 @@ import {
   nextSeq,
   prepareUndoTakenIn,
   programOf,
+  type EdgeOnFile,
+  isAutoEmployerEdge,
+  type RatedYes,
+  refuseOneIn,
   saidFreely,
+  sayYesByRatingIn,
+  sourcesOf,
   type SuggestionRow,
+  takeBackRatedYesIn,
   takeInIn,
   takeInTieIn,
   type TookIn,
@@ -99,12 +116,15 @@ import { refusalIndex, refusedAcross, refusedTie } from "./suggestion-refusals.t
 import { headingAbove } from "./tie-heading.ts";
 import { certRowMatchesTieEnd, endOnFile, liveEdge, relationOf, type Tie, type TieEnd } from "./ties.ts";
 
-export { PASSES_OPEN };
-export type { AutoAgain, AutoLevel, AutoLog, AutoLogJob, AutoLogLine, AutoLogPass, AutoLogSource, AutoLook, AutoNoticeInfo, AutoPass, AutoSetResult, AutoSettings, AutoUndo, AutoWhich, LeftLine, LeftOut, LeftOutWhy, UndoProgress };
+export { LESSONS_FILE, PASSES_OPEN };
+export type { AutoAgain, AutoLevel, AutoLog, AutoLogJob, AutoLogLine, AutoLogPass, AutoLogSource, AutoLook, AutoNoticeInfo, AutoPass, AutoRated, AutoRatedBack, AutoRating, AutoReason, AutoSetResult, AutoSettings, AutoUndo, AutoWhich, JudgeHand, JudgeLine, JudgeRest, LeftLine, LeftOut, LeftOutWhy, UndoProgress };
 
 export const AUTO_LEVELS = ["careful", "wide"] as const;
+/** What the owner can say of a line (rt-86), and why it is wrong. */
+export const AUTO_RATINGS = ["right", "wrong", "not_sure"] as const;
+export const AUTO_REASONS = ["wrong_date", "wrong_employer", "not_me", "doubled", "says_too_much", "other"] as const;
 /** Goes up when the rules below change, so the log says by which ones a line came in. */
-export const RULE_VERSION = "2";
+export const RULE_VERSION = "3";
 /** Lines written per transaction before committing and yielding to the server (S1). */
 export const BATCH_LINES = 20;
 /** Lines undone per transaction before committing and yielding to the server (S4, rt-67). */
@@ -187,6 +207,7 @@ const WHY = {
   confirmed: "you said yes to that fact, and a pass never changes it",
   undone: "you undid it",
   refused: "you said no to it",
+  employer_refused: "you said no to its employer",
   on_file: "a fact on file already says this",
   one_source: "only one source says it",
   missing_end: "one of its ends is not on file yet",
@@ -991,6 +1012,8 @@ function resolveEnd(
 
 export interface ClassifyOptions {
   again?: boolean;
+  /** A judgement taken back (rt-86): the line was in use a moment ago, so one source that is left of it is enough. A pass never sets it. */
+  asWas?: boolean;
   planned?: readonly PlannedEnd[];
   staySupport?: StaySupport;
   factOverride?: { id: number; confirmed: boolean; said: readonly LineWords[] } | null;
@@ -1009,9 +1032,9 @@ export function classifyCandidate(
   const again = opts.again === true;
 
   if (candidate.candidate === "tie") {
-    return classifyTieCandidate(candidate, level, rules, again, opts.planned, opts.staySupport);
+    return classifyTieCandidate(candidate, level, rules, again, opts.planned, opts.staySupport, again && opts.asWas === true);
   }
-  return classifyFactCandidate(candidate, level, rules, again, opts.factOverride);
+  return classifyFactCandidate(candidate, level, rules, again, opts.factOverride, again && opts.asWas === true);
 }
 
 function classifyFactCandidate(
@@ -1020,6 +1043,7 @@ function classifyFactCandidate(
   rules: Rules,
   again: boolean,
   factOverride?: { id: number; confirmed: boolean; said: readonly LineWords[] } | null,
+  asWas = false,
 ): ClassifiedTake | Why {
   const filed =
     factOverride !== undefined
@@ -1031,14 +1055,18 @@ function classifyFactCandidate(
         };
   if (filed) {
     const st = rules.states({ nodeId: filed.id }).state;
-    if (st === "held") return "held";
+    // As it was, a fact that is held only since this open paper left it takes it back.
+    if (st === "held" && !asWas) return "held";
     if (st === "denied") return "refused";
     if (filed.confirmed) return "confirmed";
   }
-  if (line.against || hasBlockingQuestion(line.openQuestions)) return "against";
-  if (line.unplaced) return "unplaced";
+  // As it was, what speaks against the line since speaks against it there as well.
+  if (!asWas && (line.against || hasBlockingQuestion(line.openQuestions))) return "against";
+  if (!asWas && line.unplaced) return "unplaced";
   if (!again && line.items.some((item) => rules.isUndone(item.change))) return "undone";
   if (line.items.some((item) => item.said.some((one) => rules.refused(item.change, one.source)))) return "refused";
+  // A job at an employer the owner said no to would put that employer on file again. A tie there is held by the same no.
+  if (line.employer && NEEDS_EMPLOYER_KINDS.has(line.kind) && line.items.some((item) => item.said.some((one) => rules.refused({ do: "fact", kind: "employer", name: line.employer! }, one.source)))) return "employer_refused";
   if (line.items.some((item) => item.said.some((one) => rules.holds(one.source) !== null))) return "held";
 
   // Per-kind prerequisites from the rt-66 table.
@@ -1073,9 +1101,9 @@ function classifyFactCandidate(
     anchorNames.length > 0 &&
     said.some((one) => passageNamesEmployerAndThing(rules, one, anchorNames, line.name, line.kind === "employer"));
 
-  if (sources < 2 && !wideAllowed) return "one_source";
+  if (sources < 2 && !wideAllowed && !asWas) return "one_source";
 
-  const need = level === "wide" ? 1 : 2;
+  const need = level === "wide" || (asWas && sources < 2) ? 1 : 2;
   const ends = { from: agreedEnd(said, "from", need), to: agreedEnd(said, "to", need) };
   if (ends.from.at && ends.to.at && firstDay(ends.from.at) > lastDay(ends.to.at)) ends.from = ends.to = { at: null, open: true };
 
@@ -1100,7 +1128,8 @@ function classifyFactCandidate(
     ...(ends.to.at ? { to: ends.to.at } : {}),
   };
 
-  if (!filed) {
+  // As it was, two facts that stood side by side stand so again.
+  if (!filed && !asWas) {
     const hasEmployerOnFile = (row: FactRow): boolean =>
       (rules.facts.byId.get(row.id)?.some((entry) => entry.identity.employer) ?? false) ||
       (row.kind === "role" && Boolean(gluedRoleIdentity({ do: "fact", kind: "role", name: row.name }, rules.facts)));
@@ -1125,11 +1154,12 @@ function classifyTieCandidate(
   again: boolean,
   planned?: readonly PlannedEnd[],
   staySupport?: StaySupport,
+  asWas = false,
 ): ClassifiedTake | Why {
-  if (line.against || line.farAgainst || hasBlockingQuestion(line.openQuestions) || hasBlockingQuestion(line.farOpenQuestions)) {
+  if (!asWas && (line.against || line.farAgainst || hasBlockingQuestion(line.openQuestions) || hasBlockingQuestion(line.farOpenQuestions))) {
     return "against";
   }
-  if (line.unplaced) return "unplaced";
+  if (!asWas && line.unplaced) return "unplaced";
   if (!line.tieItems.length) return "gone";
 
   const firstTie = line.tieItems[0]!.tie;
@@ -1137,7 +1167,10 @@ function classifyTieCandidate(
   if (!rel) return "against";
 
   if (!again && line.tieItems.some((item) => rules.isUndone(item.tie))) return "undone";
-  if (line.tieItems.some((item) => item.said.some((one) => rules.refused(item.tie, one.source)))) return "refused";
+  if (line.tieItems.some((item) => item.said.some((one) => rules.refused(item.tie, one.source)))) {
+    const at = [line.nearKind, line.farKind].includes("employer") ? null : line.employer ?? firstTie.to.employer ?? firstTie.employer;
+    return at && line.tieItems.some((item) => item.said.some((one) => rules.refused({ do: "fact", kind: "employer", name: at }, one.source))) ? "employer_refused" : "refused";
+  }
   if (line.tieItems.some((item) => item.said.some((one) => rules.holds(one.source) !== null))) return "held";
 
   const ownSaid = line.tieItems
@@ -1223,7 +1256,7 @@ function classifyTieCandidate(
     anchorNames.length > 0 &&
     allWideWords.some((one) => passageNamesEmployerAndThing(rules, one, anchorNames, line.name, false));
 
-  if (sources < 2 && !wideAllowed) return "one_source";
+  if (sources < 2 && !wideAllowed && !asWas) return "one_source";
 
   return {
     kind: "tie",
@@ -1648,6 +1681,15 @@ function* classifyAllSteps(
   return out;
 }
 
+/**
+ * What the owner judged wrong. It waits no longer, but a pass puts it beside what waits, so that a paper which says
+ * the same line in other words or years is held by the very rule that holds what was undone in the log.
+ */
+const judgedWrong = (db: DatabaseSync): number[] =>
+  hasTable(db, "undone")
+    ? (db.prepare("SELECT DISTINCT s.id FROM suggestions s JOIN undone u ON u.suggestion_id = s.id WHERE s.state = 'no' AND json_extract(s.undo, '$.rated') IS NOT NULL ORDER BY s.id").all() as Array<{ id: number }>).map((row) => Number(row.id))
+    : [];
+
 /** Everything that waits, each line with what a pass would do with it. Stores nothing. */
 async function judged(
   home: string,
@@ -1657,7 +1699,7 @@ async function judged(
   const db = openTwin(home);
   try {
     const settings = autoSettings(db, opts), at = level ?? settings.level;
-    const waiting = await inSteps(waitingForAuto(db));
+    const waiting = await inSteps(waitingForAuto(db, opts.againIds ? [] : judgedWrong(db)));
     await breathe();
     const rules = rulesNow(db);
     await breathe();
@@ -1795,7 +1837,7 @@ export function lookAuto(home: string, level?: AutoLevel, opts?: { open?: boolea
 export function lookAuto(target: string | DatabaseSync, level?: AutoLevel, opts: { open?: boolean } = {}): AutoLook | Promise<AutoLook> {
   if (typeof target !== "string") {
     const settings = autoSettings(target, opts), at = level ?? settings.level;
-    const waiting = runAll(waitingForAuto(target)), rules = rulesNow(target);
+    const waiting = runAll(waitingForAuto(target, judgedWrong(target))), rules = rulesNow(target);
     const chosenLines = runAll(classifyAllSteps(waiting, at, rules));
     const otherLevel: AutoLevel = at === "careful" ? "wide" : "careful";
     const otherLines = runAll(classifyAllSteps(waiting, otherLevel, rules));
@@ -1807,7 +1849,7 @@ export function lookAuto(target: string | DatabaseSync, level?: AutoLevel, opts:
     const db = openTwin(target);
     try {
       const settings = autoSettings(db, opts), at = level ?? settings.level;
-      const waiting = await inSteps(waitingForAuto(db));
+      const waiting = await inSteps(waitingForAuto(db, judgedWrong(db)));
       await breathe();
       const rules = rulesNow(db);
       await breathe();
@@ -1831,9 +1873,36 @@ interface Todo {
   line: AutoCandidate;
   level: AutoLevel;
   staySupport?: StaySupport;
-  again?: { accept: number; whole: AutoCandidate };
+  again?: { accept: number; whole: AutoCandidate; was: string; made: boolean; asWas?: AsWas };
 }
 interface Left { todo: Todo; why: Why }
+/**
+ * How what a judgement took out stood (rt-86), for the lines of the log it took along. Ids and fixed words only; the
+ * names and words come from the suggestions, so what is forgotten in between is not in here.
+ */
+interface AsWas {
+  /** The last fact there was then. One with a higher number came since. */
+  top: number;
+  /** By line: the dates of its fact that were not known. */
+  undated: Readonly<Record<string, ReadonlyArray<"from" | "to">>>;
+  /** Employers that have the papers of their jobs. */
+  employers: readonly number[];
+  /** Lines whose job or project had no employer on file. */
+  alone: readonly number[];
+  /** By tie: its two ends, and the suggestions of other lines that lent it their papers. */
+  ends: Readonly<Record<string, readonly [from: number, to: number]>>;
+  lent: Readonly<Record<string, readonly number[]>>;
+}
+
+/** A line in use again. As it was, it keeps the time it was taken in, and what it counted then. What it remembers of its pieces stays: one that is held now can come later. */
+function backIn(db: DatabaseSync, { accept, asWas }: NonNullable<Todo["again"]>, [target, made, added, ...counted]: readonly [target: string, made: number, added: readonly number[], openDates: string, sources: number, at: string]): void {
+  const { added: was } = db.prepare("SELECT added FROM auto_accepts WHERE id = ?").get(accept) as { added: string };
+  db.prepare(`UPDATE auto_accepts SET target = ?, made = ?, added = ?, ${asWas ? "" : "open_dates = ?, sources_count = ?, accepted_at = ?, "}state = 'active' WHERE id = ?`)
+    .run(target, made, JSON.stringify([...added, ...piecesIn(was)]), ...(asWas ? [] : counted), accept);
+}
+
+/** Lines of the log that go onto one fact: the same that waits now, whatever the level of their passes, or, as it was, the same fact as then. */
+const oneFactKey = ({ line, again }: Todo): unknown => (!again ? line : again.asWas ? again.was : again.whole.candidate === "fact" ? again.whole.items.map((item) => item.id).join() : again.whole);
 
 /** Takes lines in, each checked again right before it is written: the owner may have answered or held something since they were read. */
 async function takeAll(
@@ -1844,13 +1913,15 @@ async function takeAll(
   let taken = 0, off = false;
   const left: Left[] = [];
   /** Two lines of the log can be one line that waits now: the second goes onto the fact the first made. */
-  let facts = new Map<AutoCandidate, { id: number; said: LineWords[] }>();
+  let facts: Facts = new Map();
   let cachedRules: Rules | null = null;
   let lastSaved = true;
   const stopped = await inSlices(home, todo, {
     stop: () => off || !!opts.stop?.(),
     open: (db, untouched) => {
-      if (!cachedRules || !untouched || !lastSaved) cachedRules = rulesNow(db);
+      if (!cachedRules || !untouched || !lastSaved) {
+        cachedRules = rulesNow(db);
+      }
       lastSaved = false;
       return {
         rules: cachedRules,
@@ -1862,15 +1933,9 @@ async function takeAll(
     },
     each: (db, c, one) => {
       if (!c.on) return;
-      const took = takeOne(db, c.rules, one, c.facts.get(one.again?.whole ?? one.line), opts);
-      if (typeof took === "string") { c.left.push({ todo: one, why: took }); return; }
-      c.took.push(took);
-      if (one.again && "fact" in took && one.line.candidate === "fact") {
-        c.facts.set(one.again.whole, {
-          id: took.fact,
-          said: [...(c.facts.get(one.again.whole)?.said ?? one.line.fact?.said ?? []), ...one.line.items.flatMap((item) => item.said)],
-        });
-      }
+      const took = takeNext(db, c.rules, one, c.facts, opts);
+      if (typeof took === "string") c.left.push({ todo: one, why: took });
+      else c.took.push(took);
     },
     close: (db, c) => {
       indexTakenIn(db, c.took);
@@ -1881,12 +1946,59 @@ async function takeAll(
   return { taken, left, stopped: stopped || off };
 }
 
+type Facts = Map<unknown, { id: number; said: LineWords[] }>;
+/** One line. `facts`: what the lines before it made, which a line of the log that says the same goes onto. */
+function takeNext(db: DatabaseSync, rules: Rules, one: Todo, facts: Facts, opts: { pass?: number; now: string; heldNow?: FactIdentities }): TookIn | Why {
+  const key = oneFactKey(one), before = facts.get(key), took = takeOne(db, rules, one, before, opts);
+  if (typeof took !== "string" && one.again && "fact" in took && one.line.candidate === "fact") {
+    facts.set(key, { id: took.fact, said: [...(before?.said ?? one.line.fact?.said ?? []), ...one.line.items.flatMap((item) => item.said)] });
+  }
+  return took;
+}
+
+/** The fact that now stands for this one: another, once the owner joined it into that. */
+const keptOf = (db: DatabaseSync, id: number): number => joinedInto(db, id) ?? id;
+/** Whether a fact or a link can take a line back: it is not there, the owner said no or yes to it since, or it can. */
+const canTake = (row: { state: string; gone: string | null } | undefined): Why | boolean =>
+  row !== undefined && (row.gone ? "refused" : row.state === "owner_confirmed" ? "confirmed" : true);
+
+/**
+ * The fact that a line as it stood goes onto: the one it was on, or one that says the same and came since, by a yes to
+ * another paper. Null when neither is there and it is made again.
+ */
+function factAsItWas(db: DatabaseSync, rules: Rules, line: AutoFactCandidate, { was, asWas }: NonNullable<Todo["again"]>): number | null | Why {
+  const id = keptOf(db, factOf({ target: was })), rowOf = db.prepare("SELECT confirmation_state AS state, invalidated_at AS gone FROM career_nodes WHERE id = ?");
+  const since = line.items
+    .flatMap(({ change }) => (change.do === "fact" ? factMatches(change, rules.facts, { held: true, withdrawn: true }).sure : []))
+    .map((row) => Number(row.id))
+    .find((one) => one > asWas!.top);
+  for (const one of [id, since]) {
+    const can = one === undefined ? false : canTake(rowOf.get(one) as { state: string; gone: string | null } | undefined);
+    if (can) return can === true ? one! : can;
+  }
+  return null;
+}
+
+/** The two ends that a tie as it stood was between, while both are there, or what each was joined into since. */
+function endsAsTheyWere(db: DatabaseSync, line: AutoTieCandidate, again: NonNullable<Todo["again"]>): { nearId: number; farId: number; relation: NonNullable<ReturnType<typeof relationOf>>["relation"]; fromNear: boolean } | Why | null {
+  const ends = again.asWas?.ends[again.accept]?.map((id) => keptOf(db, id)) as [number, number] | undefined, rel = relationOf(line.nearKind, line.farKind);
+  if (!ends || !rel) return null;
+  const at = db.prepare("SELECT confirmation_state AS state, invalidated_at AS gone FROM career_nodes WHERE id = ?");
+  const rows = ends.map((id) => at.get(id) as { gone: string | null } | undefined);
+  if (!rows.every(Boolean)) return null;
+  if (rows.some((row) => row!.gone)) return "refused";
+  const [nearId, farId] = rel.fromNear ? ends : [ends[1], ends[0]];
+  const edge = liveEdge(db, nearId, farId, rel.relation);
+  const can = canTake(edge ? { state: edge.confirmationState, gone: edge.invalidatedAt } : undefined);
+  return typeof can === "string" ? can : { nearId, farId, relation: rel.relation, fromNear: rel.fromNear };
+}
+
 function takeOne(
   db: DatabaseSync,
   rules: Rules,
   { line, level, staySupport, again }: Todo,
   before: { id: number; said: LineWords[] } | undefined,
-  opts: { pass?: number; now: string },
+  opts: { pass?: number; now: string; heldNow?: FactIdentities },
 ): TookIn | Why {
   const skipSource = (source: string, passage: string): boolean => rules.bySomebodyElse(source, passage);
   if (line.candidate === "tie") {
@@ -1910,9 +2022,18 @@ function takeOne(
       });
       if (kept.length) liveSupport = { extraSources: kept };
     }
-    const said = classifyCandidate(line, level, rules, { again: !!again, ...(liveSupport ? { staySupport: liveSupport } : {}) });
-    if (typeof said === "string") return said;
-    if (said.kind !== "tie" || said.nearId === null || said.farId === null) return "missing_end";
+    const ends = again?.asWas ? endsAsTheyWere(db, line, again) : null;
+    if (typeof ends === "string") return ends;
+    const judged = classifyCandidate(line, level, rules, { again: !!again, asWas: again?.asWas !== undefined, ...(liveSupport ? { staySupport: liveSupport } : {}) });
+    let said: Extract<ClassifiedTake, { kind: "tie" }>;
+    if (typeof judged !== "string") {
+      if (judged.kind !== "tie") return "missing_end";
+      said = { ...judged, ...ends };
+    } else if (ends && (judged === "unplaced" || judged === "missing_end")) {
+      // By name alone an end can be more than one stay. Which one it was is known.
+      said = { kind: "tie", sources: 0, extraSources: liveSupport?.extraSources ?? [], ...ends };
+    } else return judged;
+    if (said.nearId === null || said.farId === null) return "missing_end";
     const took = takeInTieIn(
       db,
       {
@@ -1926,14 +2047,14 @@ function takeOne(
       { now: opts.now, holds: rules.holds, seq: rules.seq++, skipSource },
     );
     rules.noteMade(took);
-    const values = [`edge:${took.edge}`, took.made ? 1 : 0, JSON.stringify(took.added), "[]", said.sources, opts.now];
+    const values = [`edge:${took.edge}`, took.made ? 1 : 0, took.added, "[]", said.sources, opts.now] as const;
     if (again) {
-      db.prepare("UPDATE auto_accepts SET target = ?, made = ?, added = ?, open_dates = ?, sources_count = ?, accepted_at = ?, state = 'active' WHERE id = ?").run(...values, again.accept);
+      backIn(db, again, values);
       clearUndoneForRestored(db, rows, rules.facts);
     } else {
       const { lastInsertRowid } = db
         .prepare("INSERT INTO auto_accepts (target, made, added, open_dates, sources_count, accepted_at, pass_id, line_kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-        .run(...values, opts.pass!, "tie");
+        .run(values[0], values[1], JSON.stringify(values[2]), values[3], values[4], values[5], opts.pass!, "tie");
       for (const row of rows) db.prepare("INSERT INTO auto_accept_suggestions (accept_id, suggestion_id) VALUES (?, ?)").run(lastInsertRowid, row.id);
     }
     return took;
@@ -1950,23 +2071,35 @@ function takeOne(
     rows.push(row);
   }
   if (!rows.length) return "held";
+  const own = line.items.map((item) => item.change.name);
+  if (again?.asWas) {
+    // Papers that came since can have put the line beside another title of the same stay, and that one is not it.
+    line = { ...line, name: own.includes(line.name) ? line.name : own[0]!, fact: null };
+    const on = before ? before.id : factAsItWas(db, rules, line, again);
+    if (typeof on === "string") return on;
+    before ??= on === null ? undefined : { id: on, said: [] };
+  }
   const filed = line.fact?.row;
   if (filed && JSON.stringify(rules.facts.byId.get(filed.id)?.[0]?.row) !== JSON.stringify(filed)) return "changed";
   if (filed && rules.states({ nodeId: filed.id }).state === "held") return "held";
   const said = classifyCandidate(line, level, rules, {
     again: !!again,
+    asWas: again?.asWas !== undefined,
     ...(before ? { factOverride: { id: before.id, confirmed: false, said: before.said } } : {}),
   });
   if (typeof said === "string") return said;
   if (said.kind !== "fact") return "changed";
-  const took = takeInIn(db, { rows, fact: before?.id ?? filed?.id ?? null, change: said.change }, { now: opts.now, holds: rules.holds, facts: rules.facts, seq: rules.seq++, skipSource, madeEmployerIds: rules.madeEmployerIds });
+  // A date the fact did not have stays away, also when only one paper is left and it says one.
+  for (const end of again?.asWas?.undated[again.accept] ?? []) delete said.change[end];
+  const asIt = again?.asWas && { number: factOf({ target: again.was }), alone: again.asWas.alone.includes(again.accept) };
+  const took = takeInIn(db, { rows, fact: before?.id ?? filed?.id ?? null, change: said.change, ...asIt }, { now: opts.now, holds: rules.holds, facts: rules.facts, seq: rules.seq++, skipSource, madeEmployerIds: rules.madeEmployerIds, ...(opts.heldNow ? { heldNow: opts.heldNow } : {}) });
   rules.noteMade(took, said.change);
-  const values = [`node:${took.fact}`, took.made ? 1 : 0, JSON.stringify(took.added), JSON.stringify(said.openDates), said.sources, opts.now];
+  const values = [`node:${took.fact}`, took.made ? 1 : 0, took.added, JSON.stringify(said.openDates), said.sources, opts.now] as const;
   if (again) {
-    db.prepare("UPDATE auto_accepts SET target = ?, made = ?, added = ?, open_dates = ?, sources_count = ?, accepted_at = ?, state = 'active' WHERE id = ?").run(...values, again.accept);
+    backIn(db, again, values);
     clearUndoneForRestored(db, rows, rules.facts);
   } else {
-    const { lastInsertRowid } = db.prepare("INSERT INTO auto_accepts (target, made, added, open_dates, sources_count, accepted_at, pass_id, line_kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(...values, opts.pass!, line.kind);
+    const { lastInsertRowid } = db.prepare("INSERT INTO auto_accepts (target, made, added, open_dates, sources_count, accepted_at, pass_id, line_kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(values[0], values[1], JSON.stringify(values[2]), values[3], values[4], values[5], opts.pass!, line.kind);
     for (const row of rows) db.prepare("INSERT INTO auto_accept_suggestions (accept_id, suggestion_id) VALUES (?, ?)").run(lastInsertRowid, row.id);
   }
   return took;
@@ -2317,10 +2450,141 @@ export async function undoAuto(
     open?: boolean;
   } = {},
 ): Promise<AutoUndo> {
+  return alone(home, () => undoLines(home, which, opts));
+}
+
+/** Nothing else takes in or undoes in this twin while `work` runs. */
+async function alone<T>(home: string, work: () => Promise<T>): Promise<T> {
   const twin = resolveTwin(home);
   if (running.has(twin) || undoing.has(twin)) throw new DecisionError("decided", "An automatic pass runs already");
   undoing.add(twin);
   try {
+    return await work();
+  } finally {
+    undoing.delete(twin);
+  }
+}
+
+/** A pass of another process is at work in this twin. */
+function refuseWhilePassRuns(db: DatabaseSync): void {
+  for (const { pid } of db.prepare("SELECT pid FROM auto_passes WHERE status = 'running'").all() as Array<{ pid: number | null }>) {
+    if (pid !== null && pid !== process.pid && alive(pid)) throw new DecisionError("decided", "An automatic pass runs already");
+  }
+}
+
+/** What an undo knows beforehand. Empty maps: each line is read when its turn comes. */
+interface UndoPlan { hasUndone: boolean; sugsByAccept: ReadonlyMap<number, readonly number[]>; suggestionRows: ReadonlyMap<number, SuggestionRow> }
+
+/** What the lines undone in one write share. */
+function undoStep(db: DatabaseSync, plan: UndoPlan, press: string, now: string) {
+  let nameCtx: { holds: Holds; states: ReturnType<typeof statesFor> } | undefined;
+  return {
+    plan,
+    press,
+    now,
+    stmts: prepareUndoTakenIn(db),
+    getAccept: db.prepare(`${LOGGED} WHERE id = ? AND state = 'active'`),
+    getByTarget: db.prepare(`${LOGGED} WHERE target = ? AND state = 'active' ORDER BY id`),
+    getTiesOnNode: db.prepare(
+      `SELECT a.id, a.target, a.made, a.added FROM auto_accepts a
+       JOIN career_edges e ON a.target = 'edge:' || e.id
+       WHERE a.state = 'active' AND (e.from_id = ? OR e.to_id = ?)
+       ORDER BY a.id DESC`,
+    ),
+    getEdgeEnds: db.prepare("SELECT from_id, to_id FROM career_edges WHERE id = ?"),
+    markUndone: db.prepare("UPDATE auto_accepts SET state = 'undone', added = ? WHERE id = ?"),
+    insUndone: plan.hasUndone
+      ? db.prepare('INSERT OR REPLACE INTO undone (suggestion_id, print, press, "by", undone_at) VALUES (?, ?, ?, \'owner\', ?)')
+      : null,
+    lazyCtx: () => {
+      if (!nameCtx) {
+        const holds = sourceHolds(db);
+        nameCtx = { holds, states: statesFor(db, holds) };
+      }
+      return nameCtx;
+    },
+    took: [] as TookIn[],
+    undone: [] as number[],
+    /** The suggestions of the lines themselves that wait again, without those of what only rested on them. */
+    waits: [] as number[],
+    kept: [] as LeftLine[],
+  };
+}
+
+/** Undoes one line, with the ties that rest on a fact it made, or says why it stays. */
+function undoLineIn(db: DatabaseSync, c: ReturnType<typeof undoStep>, id: number): void {
+  const row = c.getAccept.get(id) as Logged | undefined;
+  if (!row) return; // Already undone with a line it rested on.
+  const lines = row.made ? (c.getByTarget.all(row.target) as unknown as Logged[]) : [row];
+  const sugIds = lines.flatMap((line) => c.plan.sugsByAccept.get(line.id) ?? suggestionsOf(db, line.id));
+  const sugRowsForCheck = sugIds
+    .map((sid) => c.plan.suggestionRows.get(sid) ?? (c.stmts.getAutoSug.get(sid) as SuggestionRow | undefined))
+    .filter((r): r is SuggestionRow => r !== undefined);
+  const added = lines.flatMap((line) => idsIn(line.added));
+  const took: TookIn = row.target.startsWith("edge:")
+    ? { edge: edgeOf(row), made: !!row.made, added }
+    : { fact: factOf(row), made: !!row.made, added };
+  const reason = workedOnSince(db, took, { suggestionRows: sugRowsForCheck, allowAutoEdges: true, acceptIds: lines.map((line) => line.id) });
+  if (reason) {
+    c.kept.push({ id, name: nameOfAccept(db, { id: row.id, target: row.target, state: "active" }, c.lazyCtx()), reason });
+    return;
+  }
+  const undoOf = (sid: number): string | null => (c.plan.suggestionRows.get(sid) ?? (c.stmts.getAutoSug.get(sid) as SuggestionRow | undefined))?.undo ?? null;
+  const piecesOfLines = (some: readonly Logged[]) => some.map((line) => [line.id, piecesThatGo(db, line.added, (c.plan.sugsByAccept.get(line.id) ?? suggestionsOf(db, line.id)).map(undoOf))] as const);
+  // If undoing a made fact that still has active auto-accepted ties resting on it, undo those ties first in the same transaction.
+  if (!("edge" in took) && took.made) {
+    const tieRows = c.getTiesOnNode.all(took.fact, took.fact) as unknown as Logged[];
+    const seenEdges = new Set<string>();
+    for (const tieRow of tieRows) {
+      if (seenEdges.has(tieRow.target)) continue;
+      seenEdges.add(tieRow.target);
+      const tieLines = tieRow.made ? (c.getByTarget.all(tieRow.target) as unknown as Logged[]) : [tieRow];
+      const tieSugIds = tieLines.flatMap((line) => c.plan.sugsByAccept.get(line.id) ?? suggestionsOf(db, line.id));
+      const tieTook: TookIn = { edge: edgeOf(tieRow), made: !!tieRow.made, added: tieLines.flatMap((line) => idsIn(line.added)) };
+      const tieEnds = tieTook.made
+        ? (c.getEdgeEnds.get(tieTook.edge) as { from_id: number; to_id: number } | undefined)
+        : undefined;
+      const tieGoes = piecesOfLines(tieLines);
+      const restoredTies = undoTakenInIn(db, tieTook, tieSugIds, { suggestionRows: c.plan.suggestionRows, stmts: c.stmts });
+      if (c.insUndone) {
+        for (const sRow of restoredTies) {
+          c.insUndone.run(sRow.id, undonePrint(JSON.parse(sRow.what) as Change), c.press, c.now);
+        }
+      }
+      for (const [line, left] of tieGoes) c.markUndone.run(left(), line);
+      if (tieEnds) {
+        pruneEmptyAutoMadeEmployer(db, Number(tieEnds.from_id));
+        pruneEmptyAutoMadeEmployer(db, Number(tieEnds.to_id));
+      }
+      c.took.push(tieTook);
+      c.undone.push(...tieLines.map((line) => line.id));
+    }
+  }
+  const edgeEnds =
+    "edge" in took && took.made
+      ? (c.getEdgeEnds.get(took.edge) as { from_id: number; to_id: number } | undefined)
+      : undefined;
+  const goes = piecesOfLines(lines);
+  const restored = undoTakenInIn(db, took, sugIds, { suggestionRows: c.plan.suggestionRows, stmts: c.stmts });
+  if (c.insUndone) {
+    for (const sRow of restored) {
+      c.insUndone.run(sRow.id, undonePrint(JSON.parse(sRow.what) as Change), c.press, c.now);
+    }
+  }
+  for (const [line, left] of goes) c.markUndone.run(left(), line);
+  if ("fact" in took && !took.made) {
+    pruneEmptyAutoMadeEmployer(db, took.fact);
+  } else if (edgeEnds) {
+    pruneEmptyAutoMadeEmployer(db, Number(edgeEnds.from_id));
+    pruneEmptyAutoMadeEmployer(db, Number(edgeEnds.to_id));
+  }
+  c.took.push(took);
+  c.undone.push(...lines.map((line) => line.id));
+  c.waits.push(...restored.map((one) => Number(one.id)));
+}
+
+/** undoAuto(), for a caller that holds `undoing`. */
+async function undoLines(home: string, which: AutoWhich, opts: NonNullable<Parameters<typeof undoAuto>[2]>): Promise<AutoUndo> {
     const now = opts.now ?? new Date().toISOString();
     closeStoppedPasses(home, { now });
 
@@ -2333,9 +2597,7 @@ export async function undoAuto(
 
     // Pre-read candidate lines, their suggestion links, and every referenced suggestion ONCE for the whole undo (S4).
     const plan = reading(home, (db) => {
-      for (const { pid } of db.prepare("SELECT pid FROM auto_passes WHERE status = 'running'").all() as Array<{ pid: number | null }>) {
-        if (pid !== null && pid !== process.pid && alive(pid)) throw new DecisionError("decided", "An automatic pass runs already");
-      }
+      refuseWhilePassRuns(db);
       const primary = chosen(db, which, "active").filter((row) => !priorKeptSet.has(row.id));
       if (!primary.length) {
         return {
@@ -2428,100 +2690,8 @@ export async function undoAuto(
       stepMs: UNDO_STEP_MS,
       ...(opts.limit !== undefined ? { maxItems: opts.limit } : {}),
       stop: () => Boolean(opts.stop?.() || opts.signal?.aborted),
-      open: (db) => {
-        let nameCtx: { holds: Holds; states: ReturnType<typeof statesFor> } | undefined;
-        return {
-          stmts: prepareUndoTakenIn(db),
-          getAccept: db.prepare(`${LOGGED} WHERE id = ? AND state = 'active'`),
-          getByTarget: db.prepare(`${LOGGED} WHERE target = ? AND state = 'active' ORDER BY id`),
-          getTiesOnNode: db.prepare(
-            `SELECT a.id, a.target, a.made, a.added FROM auto_accepts a
-             JOIN career_edges e ON a.target = 'edge:' || e.id
-             WHERE a.state = 'active' AND (e.from_id = ? OR e.to_id = ?)
-             ORDER BY a.id DESC`,
-          ),
-          getEdgeEnds: db.prepare("SELECT from_id, to_id FROM career_edges WHERE id = ?"),
-          markUndone: db.prepare("UPDATE auto_accepts SET state = 'undone', added = '[]' WHERE id = ?"),
-          insUndone: plan.hasUndone
-            ? db.prepare('INSERT OR REPLACE INTO undone (suggestion_id, print, press, "by", undone_at) VALUES (?, ?, ?, \'owner\', ?)')
-            : null,
-          lazyCtx: () => {
-            if (!nameCtx) {
-              const holds = sourceHolds(db);
-              nameCtx = { holds, states: statesFor(db, holds) };
-            }
-            return nameCtx;
-          },
-          took: [] as TookIn[],
-          undone: [] as number[],
-          kept: [] as LeftLine[],
-        };
-      },
-      each: (db, c, id) => {
-        const row = c.getAccept.get(id) as Logged | undefined;
-        if (!row) return; // Already undone with a line it rested on.
-        const lines = row.made ? (c.getByTarget.all(row.target) as unknown as Logged[]) : [row];
-        const sugIds = lines.flatMap((line) => plan.sugsByAccept.get(line.id) ?? suggestionsOf(db, line.id));
-        const sugRowsForCheck = sugIds
-          .map((sid) => plan.suggestionRows.get(sid))
-          .filter((r): r is SuggestionRow => r !== undefined);
-        const added = lines.flatMap((line) => JSON.parse(line.added) as number[]);
-        const took: TookIn = row.target.startsWith("edge:")
-          ? { edge: edgeOf(row), made: !!row.made, added }
-          : { fact: factOf(row), made: !!row.made, added };
-        const reason = workedOnSince(db, took, { suggestionRows: sugRowsForCheck, allowAutoEdges: true, acceptIds: lines.map((line) => line.id) });
-        if (reason) {
-          c.kept.push({ id, name: nameOfAccept(db, { id: row.id, target: row.target, state: "active" }, c.lazyCtx()), reason });
-          return;
-        }
-        // If undoing a made fact that still has active auto-accepted ties resting on it, undo those ties first in the same transaction.
-        if (!("edge" in took) && took.made) {
-          const tieRows = c.getTiesOnNode.all(took.fact, took.fact) as unknown as Logged[];
-          const seenEdges = new Set<string>();
-          for (const tieRow of tieRows) {
-            if (seenEdges.has(tieRow.target)) continue;
-            seenEdges.add(tieRow.target);
-            const tieLines = tieRow.made ? (c.getByTarget.all(tieRow.target) as unknown as Logged[]) : [tieRow];
-            const tieSugIds = tieLines.flatMap((line) => plan.sugsByAccept.get(line.id) ?? suggestionsOf(db, line.id));
-            const tieTook: TookIn = { edge: edgeOf(tieRow), made: !!tieRow.made, added: tieLines.flatMap((line) => JSON.parse(line.added) as number[]) };
-            const tieEnds = tieTook.made
-              ? (c.getEdgeEnds.get(tieTook.edge) as { from_id: number; to_id: number } | undefined)
-              : undefined;
-            const restoredTies = undoTakenInIn(db, tieTook, tieSugIds, { suggestionRows: plan.suggestionRows, stmts: c.stmts });
-            if (c.insUndone) {
-              for (const sRow of restoredTies) {
-                c.insUndone.run(sRow.id, undonePrint(JSON.parse(sRow.what) as Change), workingPress, now);
-              }
-            }
-            for (const line of tieLines) c.markUndone.run(line.id);
-            if (tieEnds) {
-              pruneEmptyAutoMadeEmployer(db, Number(tieEnds.from_id));
-              pruneEmptyAutoMadeEmployer(db, Number(tieEnds.to_id));
-            }
-            c.took.push(tieTook);
-            c.undone.push(...tieLines.map((line) => line.id));
-          }
-        }
-        const edgeEnds =
-          "edge" in took && took.made
-            ? (c.getEdgeEnds.get(took.edge) as { from_id: number; to_id: number } | undefined)
-            : undefined;
-        const restored = undoTakenInIn(db, took, sugIds, { suggestionRows: plan.suggestionRows, stmts: c.stmts });
-        if (c.insUndone) {
-          for (const sRow of restored) {
-            c.insUndone.run(sRow.id, undonePrint(JSON.parse(sRow.what) as Change), workingPress, now);
-          }
-        }
-        for (const line of lines) c.markUndone.run(line.id);
-        if ("fact" in took && !took.made) {
-          pruneEmptyAutoMadeEmployer(db, took.fact);
-        } else if (edgeEnds) {
-          pruneEmptyAutoMadeEmployer(db, Number(edgeEnds.from_id));
-          pruneEmptyAutoMadeEmployer(db, Number(edgeEnds.to_id));
-        }
-        c.took.push(took);
-        c.undone.push(...lines.map((line) => line.id));
-      },
+      open: (db) => undoStep(db, plan, workingPress, now),
+      each: undoLineIn,
       close: (db, c) => indexUndone(db, c.took),
       saved: (c, next) => {
         processedIndex = next;
@@ -2566,9 +2736,6 @@ export async function undoAuto(
       });
     }
     return { undone, press: finalPress, kept, left, stopped: stopped && left > 0 };
-  } finally {
-    undoing.delete(twin);
-  }
 }
 
 function hasAnyHeldSuggestion(db: DatabaseSync, holds: Holds, suggestionIds: ReadonlySet<number>): boolean {
@@ -2588,9 +2755,12 @@ function toLeftOut(why: Why, name: string | null, anyHeld: boolean): LeftOut | n
   if (why === "held") return { name: null, why: "held" };
   if (why === "gone") return { name: null, why: "forgotten" };
   if (why === "refused") return { name, why: "refused" };
+  if (why === "employer_refused") return { name, why: "employer refused" };
   if (why === "one_source") return anyHeld ? { name: null, why: "held" } : { name, why: "one source" };
   return null;
 }
+
+interface Asked { id: number; level: AutoLevel; target: string; made: number; ids: Set<number> }
 
 /**
  * The owner asks for undone lines again — by `press` string (rt-67) or by `AutoWhich` — and everything is
@@ -2624,33 +2794,33 @@ export async function takeAgain(
               .all(pressOrWhich) as Array<{ id: number }>);
         for (const r of matchRows) candidateIds.add(Number(r.id));
       }
-      if (!candidateIds.size) return { asked: [] as Array<{ id: number; level: AutoLevel; ids: Set<number> }>, missing: [] as number[] };
+      if (!candidateIds.size) return { asked: [] as Asked[], missing: [] as number[] };
       const sortedIds = [...candidateIds].sort((a, b) => a - b);
       const existing = new Map(
         (
           db
-            .prepare("SELECT a.id, a.state, p.level FROM auto_accepts a JOIN auto_passes p ON p.id = a.pass_id WHERE a.id IN (SELECT value FROM json_each(?)) ORDER BY a.id")
-            .all(JSON.stringify(sortedIds)) as Array<{ id: number; state: "active" | "undone"; level: AutoLevel }>
+            .prepare("SELECT a.id, a.state, a.target, a.made, p.level FROM auto_accepts a JOIN auto_passes p ON p.id = a.pass_id WHERE a.id IN (SELECT value FROM json_each(?)) ORDER BY a.id")
+            .all(JSON.stringify(sortedIds)) as Array<{ id: number; state: "active" | "undone"; target: string; made: number; level: AutoLevel }>
         ).map((row) => [Number(row.id), row]),
       );
-      const askedRows: Array<{ id: number; level: AutoLevel; ids: Set<number> }> = [];
+      const askedRows: Asked[] = [];
       const missingIds: number[] = [];
       for (const id of sortedIds) {
         const row = existing.get(id);
         if (!row) {
           missingIds.push(id);
         } else if (row.state === "undone") {
-          askedRows.push({ id: row.id, level: row.level, ids: new Set(suggestionsOf(db, row.id)) });
+          askedRows.push({ id: row.id, level: row.level, target: row.target, made: row.made, ids: new Set(suggestionsOf(db, row.id)) });
         }
       }
       return { asked: askedRows, missing: missingIds };
     }
     const targets = [...new Set(chosen(db, pressOrWhich, "undone").map((row) => row.target))];
-    if (!targets.length) return { asked: [] as Array<{ id: number; level: AutoLevel; ids: Set<number> }>, missing: [] as number[] };
+    if (!targets.length) return { asked: [] as Asked[], missing: [] as number[] };
     // What went in one press comes back in one.
     const rows = db
-      .prepare("SELECT a.id, p.level FROM auto_accepts a JOIN auto_passes p ON p.id = a.pass_id WHERE a.state = 'undone' AND a.target IN (SELECT value FROM json_each(?)) ORDER BY a.id")
-      .all(JSON.stringify(targets)) as Array<{ id: number; level: AutoLevel }>;
+      .prepare("SELECT a.id, a.target, a.made, p.level FROM auto_accepts a JOIN auto_passes p ON p.id = a.pass_id WHERE a.state = 'undone' AND a.target IN (SELECT value FROM json_each(?)) ORDER BY a.id")
+      .all(JSON.stringify(targets)) as Array<Omit<Asked, "ids">>;
     return { asked: rows.map((row) => ({ ...row, ids: new Set(suggestionsOf(db, row.id)) })), missing: [] as number[] };
   });
 
@@ -2675,7 +2845,7 @@ export async function takeAgain(
   const todo: Todo[] = [];
   const out: Array<{ id: number; why: Why; ids: ReadonlySet<number> }> = missing.map((id) => ({ id, why: "gone", ids: new Set() }));
   reading(home, (db) => {
-    for (const { id, level, ids } of asked) {
+    for (const { id, level, target, made, ids } of asked) {
       const waiting = waitingByLevel.get(level)!;
       const found = [...ids].map((one) => waiting.get(one)).find((entry) => entry !== undefined);
       if (found) {
@@ -2684,7 +2854,7 @@ export async function takeAgain(
           whole.candidate === "tie"
             ? { ...whole, tieItems: whole.tieItems.filter((item) => ids.has(item.id)) }
             : { ...whole, items: whole.items.filter((item) => ids.has(item.id)) };
-        todo.push({ line: subset, level, ...(found.staySupport ? { staySupport: found.staySupport } : {}), again: { accept: id, whole } });
+        todo.push({ line: subset, level, ...(found.staySupport ? { staySupport: found.staySupport } : {}), again: { accept: id, whole, was: target, made: made === 1 } });
         continue;
       }
       const states = (db.prepare("SELECT state FROM suggestions WHERE id IN (SELECT value FROM json_each(?))").all(JSON.stringify([...ids])) as Array<{ state: string }>).map((row) => row.state);
@@ -2743,7 +2913,7 @@ export function keptLines(db: DatabaseSync): LeftLine[] {
     const sugRows = sugIds.length
       ? (db.prepare("SELECT id, undo FROM suggestions WHERE id IN (SELECT value FROM json_each(?))").all(JSON.stringify(sugIds)) as Array<Pick<SuggestionRow, "id" | "undo">>)
       : [];
-    const added = lines.flatMap((line) => JSON.parse(line.added) as number[]);
+    const added = lines.flatMap((line) => idsIn(line.added));
     const took: TookIn = row.target.startsWith("edge:")
       ? { edge: edgeOf(row), made: !!row.made, added }
       : { fact: factOf(row), made: !!row.made, added };
@@ -2900,6 +3070,8 @@ function employerOfNode(nodeId: number, states: ReturnType<typeof statesFor>, fa
   const attrs = parseNodeAttrs(entry.row.attributes);
   const suggestionEmployer = typeof attrs.suggestionEmployer === "string" ? attrs.suggestionEmployer : null;
   const resolveEmpId = (empId: number): EmployerLookup => {
+    // Its papers were forgotten, and the fact still names it.
+    if (!facts.byId.has(empId)) return suggestionEmployer ? resolveVisibleEmployer(suggestionEmployer, states, facts) : { employer: null, employerHeld: false };
     const empState = Number.isSafeInteger(empId) ? states({ nodeId: empId }).state : "denied";
     const empName = Number.isSafeInteger(empId) ? facts.byId.get(empId)?.[0]?.row.name ?? null : null;
     if (empState === "held" || empState === "denied") {
@@ -3019,6 +3191,7 @@ function jobOfAccept(
     return { jobId: null, jobName: NO_EMPLOYER, jobKey: `p${row.pass_id}:none` };
   }
   const visibleEmpId = (id: number): boolean => {
+    if (!facts.byId.has(id)) return false;
     const st = states({ nodeId: id }).state;
     return st !== "held" && st !== "denied";
   };
@@ -3081,22 +3254,23 @@ function sourcesOfAccept(
   holds: Holds,
   evHolds: ReturnType<typeof evidenceHolds>,
   aside: ReadonlySet<number>,
+  keyOf: ReturnType<typeof sourceKeyOf>,
   docNames: Map<number, string>,
   epCache: { byId: Map<number, string>; byExt: Map<string, { id: number; title: string }> },
   hidePassages = false,
 ): AutoLogSource[] {
-  const raw: Array<{ source: string; passage: string; place: string | null; evId?: number }> = [];
+  const raw: Array<{ source: string; passage: string; place: string | null; evId?: number; kind?: string }> = [];
   let hasEvidenceRows = false;
   if (row.state !== "undone" && hasTable(db, "career_evidence")) {
     const evRows = db
-      .prepare("SELECT id, source, passage, stance FROM career_evidence WHERE target = ? ORDER BY id")
-      .all(row.target) as Array<{ id: number; source: string; passage: string; stance: string | null }>;
+      .prepare("SELECT id, source, source_kind, passage, stance FROM career_evidence WHERE target = ? ORDER BY id")
+      .all(row.target) as Array<{ id: number; source: string; source_kind: string; passage: string; stance: string | null }>;
     hasEvidenceRows = evRows.length > 0;
     for (const ev of evRows) {
       if (ev.stance === "denies") continue;
       const evId = Number(ev.id);
       if (aside.has(evId) || /^sosia:(?:suggestion|fact)\//.test(ev.source) || evHolds({ id: evId, source: ev.source }) !== null) continue;
-      raw.push({ source: ev.source, passage: hidePassages ? "" : ev.passage, place: null, evId });
+      raw.push({ source: ev.source, passage: hidePassages ? "" : ev.passage, place: null, evId, kind: ev.source_kind });
     }
   }
   if (!raw.length && (row.state === "undone" || !hasEvidenceRows)) {
@@ -3116,7 +3290,7 @@ function sourcesOfAccept(
     }
   }
   const seen = new Set<string>();
-  const out: AutoLogSource[] = [];
+  const out = new Map<string, AutoLogSource>();
   for (const item of raw) {
     const key = `${item.source}|${item.passage}`;
     if (seen.has(key)) continue;
@@ -3163,9 +3337,12 @@ function sourcesOfAccept(
     } else if (item.evId && !/^sosia:(fact|evidence|recording|document)\/\d+/.test(item.source)) {
       link = `sosia:evidence/${item.evId}`;
     }
-    out.push({ link, title, place, passage: item.passage });
+    // One source, however many places of it say so.
+    const source = keyOf(item.source, item.kind), first = out.get(source), here = { link, title, place, passage: item.passage };
+    if (first) (first.more ??= []).push(here);
+    else out.set(source, here);
   }
-  return out;
+  return [...out.values()];
 }
 
 /**
@@ -3748,6 +3925,8 @@ export function autoOverview(db: DatabaseSync, opts: AutoOverviewOptions = {}): 
   const docNames = new Map<number, string>();
   const epCache = { byId: new Map<number, string>(), byExt: new Map<string, { id: number; title: string }>() };
 
+  const keyOf = sourceKeyOf(db);
+  const ratingOf = hasTable(db, "auto_ratings") ? db.prepare("SELECT rating FROM auto_ratings WHERE accept_id = ?") : null;
   const lines: AutoLogLine[] = pageRows.map((row) => {
     const { name, employer, employerHeld, job } = resolveRow(row);
     const link =
@@ -3758,8 +3937,10 @@ export function autoOverview(db: DatabaseSync, opts: AutoOverviewOptions = {}): 
           : row.target.startsWith("edge:")
             ? `sosia:edge/${edgeOf(row)}`
             : null;
-    const sourcesList = name === null ? [] : sourcesOfAccept(db, row, holds, evHolds, aside, docNames, epCache, employerHeld);
+    const sourcesList = name === null ? [] : sourcesOfAccept(db, row, holds, evHolds, aside, keyOf, docNames, epCache, employerHeld);
     const when = name === null ? null : whenOfAccept(db, row, holds);
+    const rating = name === null ? null : ((ratingOf?.get(row.id) as { rating: AutoRating } | undefined)?.rating ?? null);
+    const yes = name !== null && row.state === "active" && states(row.target.startsWith("edge:") ? { edgeId: edgeOf(row) } : { nodeId: factOf(row) }).state === "yes";
     return {
       id: Number(row.id),
       pass: Number(row.pass_id),
@@ -3768,7 +3949,7 @@ export function autoOverview(db: DatabaseSync, opts: AutoOverviewOptions = {}): 
       link,
       name,
       employer,
-      sources: Number(row.sources_count),
+      sources: (row.state === "active" && sourcesList.length) || Number(row.sources_count),
       openDates: JSON.parse(row.open_dates) as string[],
       at: row.accepted_at,
       press: row.state === "undone" ? (pressByAccept.get(Number(row.id)) ?? null) : null,
@@ -3777,6 +3958,10 @@ export function autoOverview(db: DatabaseSync, opts: AutoOverviewOptions = {}): 
       jobId: job.jobId,
       jobKey: job.jobKey,
       sourcesList,
+      rating,
+      yes,
+      yesWent: rating === "right" && !yes && !hasRatedYes(db, row.id),
+      kept: rating === "wrong" && row.state === "active" ? goesWith(db, db.prepare(`${LOGGED} WHERE id = ?`).get(row.id) as unknown as Logged, { holds, states, cache }).keeps : null,
     };
   });
 
@@ -3798,4 +3983,523 @@ export function autoOverview(db: DatabaseSync, opts: AutoOverviewOptions = {}): 
 /** The switch and the log, newest first, a page of lines at a time. */
 export function autoLog(db: DatabaseSync, opts: AutoOverviewOptions = {}): AutoLog {
   return autoOverview(db, opts);
+}
+
+// ---- judging what was taken in (rt-86) ----
+
+interface JudgedAccept { id: number; pass_id: number; line_kind: string; state: "active" | "undone"; target: string; made: number; rating: AutoRating | null }
+const JUDGED = "SELECT a.id, a.pass_id, a.line_kind, a.state, a.target, a.made, r.rating FROM auto_accepts a LEFT JOIN auto_ratings r ON r.accept_id = a.id";
+
+/** The last judgement in each twin. Two quick presses are two answers, one after the other. */
+const judging = new Map<string, Promise<unknown>>();
+function inTurn<T>(home: string, work: () => Promise<T>): Promise<T> {
+  const twin = resolveTwin(home);
+  const mine = (judging.get(twin) ?? Promise.resolve()).then(work, work);
+  const settled = mine.catch(() => undefined).finally(() => { if (judging.get(twin) === settled) judging.delete(twin); });
+  judging.set(twin, settled);
+  return mine;
+}
+
+function judgedAccept(db: DatabaseSync, id: number): JudgedAccept {
+  const row = hasTable(db, "auto_ratings") ? (db.prepare(`${JUDGED} WHERE a.id = ?`).get(id) as unknown as JudgedAccept | undefined) : undefined;
+  if (!row) throw new DecisionError("not_found", "That line is not in the log");
+  return row;
+}
+
+function writeRating(db: DatabaseSync, id: number, rating: AutoRating, reason: AutoReason | null, now: string): void {
+  db.prepare(
+    `INSERT INTO auto_ratings (accept_id, rating, reason, rated_at, updated_at) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT (accept_id) DO UPDATE SET rating = excluded.rating, reason = excluded.reason, updated_at = excluded.updated_at`,
+  ).run(id, rating, reason, now, now);
+}
+const dropRating = (db: DatabaseSync, id: number): void => { db.prepare("DELETE FROM auto_ratings WHERE accept_id = ?").run(id); };
+
+/** The yes that "right" gave, kept in the undo of each suggestion of the line, so that one of them forgotten loses nothing. */
+function ratedYesOf(db: DatabaseSync, accept: number): RatedYes | null {
+  for (const id of suggestionsOf(db, accept)) {
+    const { undo } = db.prepare("SELECT undo FROM suggestions WHERE id = ?").get(id) as { undo: string | null };
+    const right = undo ? (JSON.parse(undo) as { right?: RatedYes }).right : undefined;
+    if (right) return right;
+  }
+  return null;
+}
+function keepRatedYes(db: DatabaseSync, accept: number, right: RatedYes | null): void {
+  for (const id of suggestionsOf(db, accept)) {
+    const { undo } = db.prepare("SELECT undo FROM suggestions WHERE id = ?").get(id) as { undo: string | null };
+    if (!undo) continue;
+    const { right: _, ...rest } = JSON.parse(undo) as Record<string, unknown>;
+    db.prepare("UPDATE suggestions SET undo = ? WHERE id = ?").run(JSON.stringify(right ? { ...rest, right } : rest), id);
+  }
+}
+
+/** Takes back the yes that this line's "right" gave. Any other yes to the fact stays. */
+function dropRatedYes(db: DatabaseSync, accept: number): void {
+  const right = ratedYesOf(db, accept);
+  if (!right) return;
+  takeBackRatedYesIn(db, right);
+  keepRatedYes(db, accept, null);
+}
+
+/** Whether the yes of this line's "right" is still on file. A forgotten paper can take it away. */
+function hasRatedYes(db: DatabaseSync, accept: number): boolean {
+  const right = ratedYesOf(db, accept);
+  return right !== null && Boolean(db.prepare("SELECT 1 FROM career_evidence WHERE id = ? AND source_kind = 'owner'").get(right.evidence));
+}
+
+/** What tells whether a line may be named, read once. */
+interface NameContext { holds: Holds; states: ReturnType<typeof statesFor>; cache?: OverviewLookupCache }
+const nameContext = (db: DatabaseSync): NameContext => { const holds = sourceHolds(db); return { holds, states: statesFor(db, holds) }; };
+
+const UNDER: Record<string, string> = {
+  "confirmed by the owner": "something under it is confirmed by the owner",
+  "edited by the owner": "something under it is edited by the owner",
+  "joined with another fact; undo the join first": "something under it is joined with another fact; undo the join first",
+  "you said no to it since": "you said no to something under it since",
+  "its employer is joined with another; undo the join first": "something under it is joined with another fact; undo the join first",
+};
+const ELSE_RESTS = "something else on file rests on it";
+
+/**
+ * What goes with a line that is judged wrong: what passes put under a fact they made, and that rests only on it. Its
+ * ties, and for an employer its jobs and projects with theirs. `order`: the lines as they are undone. `under`: how many
+ * things that is. `keeps`: why it all has to stay, because the owner said yes to one of them or changed it. What is held
+ * goes along and is in neither: not in the count, and as a reason it is only "something else".
+ */
+function goesWith(db: DatabaseSync, row: Logged, ctx: NameContext): { order: number[]; under: number; keeps: string | null } {
+  const on = db.prepare(`${LOGGED} WHERE target = ? AND state = 'active' ORDER BY id`);
+  const linesOn = (target: string): Logged[] => on.all(target) as unknown as Logged[];
+  const whyStays = (lines: readonly Logged[], skipEdges?: ReadonlySet<number>): string | null => {
+    const made = lines.some((line) => line.made), added = lines.flatMap((line) => idsIn(line.added)), { target } = lines[0]!;
+    const suggestionRows = db.prepare("SELECT id, undo FROM suggestions WHERE id IN (SELECT value FROM json_each(?))").all(JSON.stringify(lines.flatMap((line) => suggestionsOf(db, line.id)))) as Array<Pick<SuggestionRow, "id" | "undo">>;
+    return workedOnSince(db, target.startsWith("edge:") ? { edge: edgeOf(lines[0]!), made, added } : { fact: factOf(lines[0]!), made, added }, {
+      suggestionRows, allowAutoEdges: true, acceptIds: lines.map((line) => line.id), ...(skipEdges ? { skipEdges } : {}),
+    });
+  };
+  if (!row.made || row.target.startsWith("edge:")) return { order: [row.id], under: 0, keeps: whyStays(row.made ? linesOn(row.target) : [row]) };
+
+  const edgesOf = db.prepare("SELECT id, from_id, to_id, relation, confirmation_state, invalidated_at FROM career_edges WHERE from_id = ? OR to_id = ? ORDER BY id");
+  const nodeState = db.prepare("SELECT confirmation_state AS state, invalidated_at AS gone FROM career_nodes WHERE id = ?");
+  const seen = new Set<string>([row.target]), ties: number[] = [], facts: number[] = [], reasons: string[] = [];
+  let under = 0;
+  const shown = (line: Logged): boolean => nameOfAccept(db, { id: line.id, target: line.target, state: "active" }, ctx) !== null;
+  /** What goes along, or has to stay, as the owner may see it. */
+  const note = (lines: readonly Logged[], why: string | null): void => {
+    const show = shown(lines[0]!);
+    if (show) under += 1;
+    if (why) reasons.push(show ? why : ELSE_RESTS);
+  };
+  /** The links of a fact whose far side is looked at on its own. */
+  const look = (fact: number): Set<number> => {
+    const looked = new Set<number>();
+    for (const edge of edgesOf.all(fact, fact) as unknown as EdgeOnFile[]) {
+      const tied = linesOn(`edge:${edge.id}`);
+      if (tied.length) {
+        looked.add(Number(edge.id));
+        if (seen.has(tied[0]!.target)) continue;
+        seen.add(tied[0]!.target);
+        ties.push(...tied.map((line) => line.id));
+        note(tied, whyStays(tied));
+        continue;
+      }
+      if (Number(edge.to_id) !== fact || (edge.relation !== "role_at" && edge.relation !== "part_of")) continue;
+      looked.add(Number(edge.id));
+      const job = linesOn(`node:${edge.from_id}`);
+      if (job.length && isAutoEmployerEdge(db, edge)) {
+        if (seen.has(job[0]!.target)) continue;
+        seen.add(job[0]!.target);
+        facts.push(...job.map((line) => line.id));
+        note(job, whyStays(job, job.some((line) => line.made) ? look(Number(edge.from_id)) : undefined));
+        continue;
+      }
+      const from = nodeState.get(edge.from_id) as { state: string; gone: string | null };
+      reasons.push(ctx.states({ nodeId: Number(edge.from_id) }).state === "held" ? ELSE_RESTS : edge.confirmation_state === "owner_confirmed" || from.state === "owner_confirmed" ? "confirmed by the owner" : edge.invalidated_at || from.gone ? "you said no to it since" : ELSE_RESTS);
+    }
+    return looked;
+  };
+  const own = whyStays(linesOn(row.target), look(factOf(row)));
+  const why = [...Object.keys(UNDER), ...reasons].find((one) => one && reasons.includes(one));
+  return { order: [...ties, ...facts, row.id], under, keeps: own ?? (why === undefined ? null : UNDER[why] ?? ELSE_RESTS) };
+}
+
+/** Whether any paper this line rests on is held, or what it is about may not be named. */
+function heldAccept(db: DatabaseSync, row: Pick<JudgedAccept, "id" | "target" | "state">, ctx: NameContext): boolean {
+  return hasAnyHeldSuggestion(db, ctx.holds, new Set(suggestionsOf(db, row.id))) || nameOfAccept(db, row, ctx) === null;
+}
+
+/** What "wrong" said no to, kept with the rating that did. */
+interface WrongUndo extends AsWas {
+  rated: number;
+  /** The lines that went, this one too. */
+  lines: readonly number[];
+}
+const refusedBy = (db: DatabaseSync, id: number) =>
+  db.prepare("SELECT id, state, decided_at, undo, accepted_by FROM suggestions WHERE state = 'no' AND json_extract(undo, '$.rated') = ? ORDER BY id").all(id) as Array<Record<string, string | number | null>>;
+
+/** Throws unless the line can be judged now. */
+function judgeable(db: DatabaseSync, row: JudgedAccept, state: "active" | "undone" = "active"): void {
+  if (row.state !== state) throw new DecisionError("not_in_use", "It is no longer in use");
+  const holds = sourceHolds(db);
+  if (heldAccept(db, row, { holds, states: statesFor(db, holds) })) throw new DecisionError("not_in_use", "A paper of it is held, so it cannot be judged now");
+}
+
+/**
+ * What the owner says of one line. Right is their yes to it. Wrong takes it out with what came in under it, and says no
+ * to it in the same write, so it does not come back; once the owner said yes to any of that or changed it, all of it
+ * stays (`kept`). Not sure changes nothing else. Saying something else takes the first answer back first.
+ */
+export function rateAuto(
+  home: string,
+  input: { id: number; rating: AutoRating; reason?: AutoReason },
+  opts: { now?: string; open?: boolean } = {},
+): Promise<AutoRated> {
+  const { id, rating, reason = null } = input;
+  return inTurn(home, async () => {
+    if (reason !== null && rating !== "wrong") throw new DecisionError("decided", "Only a wrong line takes a reason");
+    const now = opts.now ?? new Date().toISOString();
+    const before = reading(home, (db) => {
+      const row = judgedAccept(db, id);
+      const out = row.state === "undone" && row.rating === "wrong";
+      // Only what the rating took out can come back by another one. It is looked at first, so a refusal leaves the old rating.
+      if (out && rating !== "wrong") judgeable(db, row, refusedBy(db, id).length ? "undone" : "active");
+      return { row, out };
+    });
+    if (before.out && rating === "wrong") {
+      await writeWhenFree(home, (db) => writeRating(db, id, "wrong", reason, now));
+      return { rating };
+    }
+    if (rating !== "wrong") {
+      // In one write with what comes back for it: a refusal leaves the old answer and all it did.
+      const answer = () => writeWhenFree(home, (db) => {
+        if (before.out) takeBackWrongIn(db, before.row, now);
+        const row = judgedAccept(db, id);
+        judgeable(db, row);
+        if (rating === "not_sure") dropRatedYes(db, id);
+        else if (!hasRatedYes(db, id)) {
+          const lead = db.prepare("SELECT id, what FROM suggestions WHERE id = ?").get(suggestionsOf(db, id)[0]!) as Pick<SuggestionRow, "id" | "what">;
+          keepRatedYes(db, id, sayYesByRatingIn(db, row.target, id, lead, now));
+        }
+        writeRating(db, id, rating, null, now);
+      });
+      await (before.out ? alone(home, answer) : answer());
+      return { rating };
+    }
+    return alone(home, async () => {
+      closeStoppedPasses(home, { now });
+      return writeWhenFree(home, (db) => judgeWrongIn(db, id, reason, now));
+    });
+  });
+}
+
+/** How these lines stand now, for an undo that puts all of it back. */
+function howItStands(db: DatabaseSync, lines: readonly number[]): AsWas {
+  const among = JSON.stringify(lines);
+  const undated: Record<string, Array<"from" | "to">> = {}, ends: Record<string, [number, number]> = {}, lent: Record<string, number[]> = {};
+  for (const one of db.prepare("SELECT a.id, n.valid_from, n.valid_to FROM auto_accepts a JOIN career_nodes n ON a.target = 'node:' || n.id WHERE a.made = 1 AND a.id IN (SELECT value FROM json_each(?))").all(among) as Array<{ id: number; valid_from: string | null; valid_to: string | null }>) {
+    const open = [...(one.valid_from ? [] : ["from" as const]), ...(one.valid_to ? [] : ["to" as const])];
+    if (open.length) undated[one.id] = open;
+  }
+  const employers = (db.prepare("SELECT DISTINCT json_extract(s.undo, '$.madeEmployer.id') AS id FROM auto_accept_suggestions l JOIN suggestions s ON s.id = l.suggestion_id WHERE l.accept_id IN (SELECT value FROM json_each(?)) AND json_extract(s.undo, '$.madeEmployer.id') IS NOT NULL").all(among) as Array<{ id: number }>).map((one) => Number(one.id));
+  const alone = (db.prepare(
+    `SELECT a.id FROM auto_accepts a JOIN career_nodes n ON a.target = 'node:' || n.id
+     WHERE a.id IN (SELECT value FROM json_each(?)) AND n.kind <> 'employer'
+       AND NOT EXISTS (SELECT 1 FROM career_edges e WHERE e.from_id = n.id AND e.relation IN ('role_at', 'part_of') AND e.invalidated_at IS NULL)`,
+  ).all(among) as Array<{ id: number }>).map((one) => Number(one.id));
+  const loaned = db.prepare("SELECT source, passage FROM career_evidence WHERE target = ? AND id IN (SELECT value FROM json_each(?))");
+  const tiesWaiting = db.prepare("SELECT * FROM suggestions WHERE state = 'waiting' AND json_extract(what, '$.do') = 'tie' ORDER BY id");
+  for (const tie of db.prepare("SELECT a.id, a.target, a.added, e.from_id, e.to_id FROM auto_accepts a JOIN career_edges e ON a.target = 'edge:' || e.id WHERE a.id IN (SELECT value FROM json_each(?))").all(among) as Array<{ id: number; target: string; added: string; from_id: number; to_id: number }>) {
+    ends[tie.id] = [Number(tie.from_id), Number(tie.to_id)];
+    const words = (rows: readonly SuggestionRow[]): Set<string> => new Set(rows.flatMap((row) => sourcesOf(row).map((one) => `${one.source}\n${one.passage.trim()}`)));
+    const own = words(db.prepare("SELECT s.* FROM auto_accept_suggestions l JOIN suggestions s ON s.id = l.suggestion_id WHERE l.accept_id = ?").all(tie.id) as unknown as SuggestionRow[]);
+    const others = new Set((loaned.all(tie.target, tie.added) as Array<{ source: string; passage: string }>).map((one) => `${one.source}\n${one.passage}`).filter((one) => !own.has(one)));
+    if (others.size) lent[tie.id] = (tiesWaiting.all() as unknown as SuggestionRow[]).filter((row) => [...words([row])].some((one) => others.has(one))).map((row) => Number(row.id));
+  }
+  const top = Number((db.prepare("SELECT max(id) AS id FROM career_nodes").get() as { id: number | null }).id ?? 0);
+  return { top, undated, employers, alone, ends, lent };
+}
+
+/** "Wrong", inside a write that is running: all of it or nothing. */
+function judgeWrongIn(db: DatabaseSync, id: number, reason: AutoReason | null, now: string): AutoRated {
+  refuseWhilePassRuns(db);
+  const row = judgedAccept(db, id);
+  judgeable(db, row);
+  dropRatedYes(db, id);
+  const line = db.prepare(`${LOGGED} WHERE id = ?`).get(id) as unknown as Logged;
+  const ctx = nameContext(db), { order, under, keeps } = goesWith(db, line, ctx);
+  writeRating(db, id, "wrong", reason, now);
+  if (keeps !== null) return { rating: "wrong", kept: keeps };
+
+  // A pass that added papers to the fact since is a line of its own on it.
+  const lines = [...new Set([...order, ...(row.made ? (db.prepare("SELECT id FROM auto_accepts WHERE target = ? AND state = 'active'").all(row.target) as Array<{ id: number }>).map((one) => Number(one.id)) : [])])];
+  // Only what can have a card is told: a line with a held paper has none, also where its fact may be named.
+  const loud = new Set(lines.filter((one) => !heldAccept(db, db.prepare("SELECT id, target, state FROM auto_accepts WHERE id = ?").get(one) as Pick<JudgedAccept, "id" | "target" | "state">, ctx)));
+  const was = howItStands(db, lines);
+  const token = newPressToken(), step = undoStep(db, { hasUndone: hasTable(db, "undone"), sugsByAccept: new Map(), suggestionRows: new Map() }, `${token}:0:`, now);
+  for (const one of order) {
+    step.waits.length = 0;
+    undoLineIn(db, step, one);
+    if (step.kept.length) throw new DecisionError("decided", `It cannot be taken out: ${step.kept[0]!.reason}`);
+  }
+  db.prepare("UPDATE undone SET press = ? WHERE press = ?").run(encodePress(token, step.undone), `${token}:0:`);
+  indexUndone(db, step.took);
+  // Only the line itself gets the no. What rested on it waits for the owner, as after an undo.
+  const holds = sourceHolds(db), facts = factIdentities(db);
+  for (const one of step.waits) {
+    refuseOneIn(db, one, now, holds, { facts });
+    db.prepare("UPDATE suggestions SET undo = json_patch(undo, ?) WHERE id = ?").run(JSON.stringify({ ...was, rated: id, lines } satisfies WrongUndo), one);
+    // The fact stays when it was on file before. Then the no is to these papers, not to the fact.
+    if (!row.made) db.prepare("UPDATE suggestions SET undo = json_set(undo, '$.refusal.whole', json('false')) WHERE id = ?").run(one);
+  }
+  const also = step.undone.filter((one) => one !== id && loud.has(one)).sort((a, b) => a - b);
+  return { rating: "wrong", ...(also.length ? { also } : {}), ...(under ? { under } : {}), ...(row.made ? {} : { stays: true as const }) };
+}
+
+/** Takes a judgement back, and what it did: the yes it gave goes, or what it took out is taken in again. */
+export function takeBackRating(home: string, id: number, opts: { now?: string; open?: boolean } = {}): Promise<AutoRatedBack> {
+  return inTurn(home, async () => {
+    const now = opts.now ?? new Date().toISOString();
+    const row = reading(home, (db) => judgedAccept(db, id));
+    if (row.rating === "wrong" && row.state === "undone") return alone(home, () => writeWhenFree(home, (db) => takeBackWrongIn(db, row, now)));
+    await writeWhenFree(home, (db) => {
+      dropRatedYes(db, id);
+      dropRating(db, id);
+    });
+    return { left: 0 };
+  });
+}
+
+/** What says that a line of the log needs no way back: the owner's own yes has it on file. */
+const HAS_YES: ReadonlySet<Why> = new Set(["confirmed", "answered"]);
+
+/**
+ * Takes a wrong line in again with all that went along, inside one write: all of it stands as before, or nothing is
+ * changed and the reason is thrown. What is held since, or was held then, is put back as well and stays held; nothing
+ * is said of it. What the owner said yes to in between is left as it is.
+ */
+function takeBackWrongIn(db: DatabaseSync, row: JudgedAccept, now: string): AutoRatedBack {
+  refuseWhilePassRuns(db);
+  const said = refusedBy(db, row.id);
+  // Nothing of it was said no to by this judgement any more: only the row is left.
+  if (!said.length) { dropRating(db, row.id); return { left: 0 }; }
+  const was = JSON.parse(String(said[0]!.undo)) as WrongUndo;
+  const undone = db.prepare('SELECT suggestion_id, print, press, "by", undone_at FROM undone').all() as Array<Record<"suggestion_id" | "print" | "press" | "by" | "undone_at", string | number>>;
+  const open = db.prepare("UPDATE suggestions SET state = 'waiting', decided_at = NULL, undo = NULL WHERE id = ?");
+  for (const one of said) open.run(one.id!);
+
+  const heldNow = factIdentities(db), took: TookIn[] = [], out: Array<{ id: number; why: Why }> = [];
+  pastHolds(db, () => {
+    const { todo, left } = asTheyWere(db, was), rules = rulesNow(db), facts: Facts = new Map();
+    out.push(...left);
+    for (const id of was.employers) rules.madeEmployerIds.add(id);
+    for (const one of todo) {
+      const done = takeNext(db, rules, one, facts, { now, heldNow });
+      if (typeof done === "string") out.push({ id: one.again!.accept, why: done });
+      else took.push(done);
+    }
+  });
+  const own = out.find((one) => one.id === row.id);
+  if (own && !HAS_YES.has(own.why)) throw new DecisionError("decided", `It cannot be taken in again: ${WHY[own.why]}`);
+  indexTakenIn(db, took);
+  // A free paper on a link whose job is held is not found either.
+  if (db.prepare("SELECT 1 FROM held_evidence LIMIT 1").get()) indexEvidence(db, took.flatMap((one) => [...one.added, ...("fact" in one ? [...(one.madeEmployer?.added ?? []), ...(one.employerEdge?.added ?? [])] : [])]));
+  dropRating(db, row.id);
+  // What else was undone stays so, also where it says the same as what came back.
+  const stays = db.prepare('INSERT OR IGNORE INTO undone (suggestion_id, print, press, "by", undone_at) SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM suggestions WHERE id = ? AND state <> \'yes\')');
+  for (const one of undone) stays.run(one.suggestion_id, one.print, one.press, one.by, one.undone_at, one.suggestion_id);
+  const ctx = nameContext(db), loud = out.filter(({ id, why }) => !HAS_YES.has(why) && nameOfAccept(db, { id, target: "", state: "undone" }, ctx) !== null).map(({ id }) => id);
+  return { left: loud.length, ...(loud.length ? { out: loud } : {}) };
+}
+
+/** The lines that a judgement took out and that are still out, each with its own papers and no other, in the order they are taken in. */
+function asTheyWere(db: DatabaseSync, was: WrongUndo): { todo: Todo[]; left: Array<{ id: number; why: Why }> } {
+  const lines = db
+    .prepare("SELECT a.id, a.target, a.made, p.level FROM auto_accepts a JOIN auto_passes p ON p.id = a.pass_id WHERE a.state = 'undone' AND a.id IN (SELECT value FROM json_each(?)) ORDER BY a.id")
+    .all(JSON.stringify(was.lines)) as unknown as Array<Omit<Asked, "ids">>;
+  const ids = new Map(lines.map((one) => [one.id, new Set(suggestionsOf(db, one.id))]));
+  const waiting = runAll(waitingForAuto(db, [], [...ids.values()].flatMap((some) => [...some])));
+  const todo: Todo[] = [], left: Array<{ id: number; why: Why }> = [];
+  const stateOf = db.prepare("SELECT state FROM suggestions WHERE id = ?"), keyOf = sourceKeyOf(db);
+  for (const { id, level, target, made } of lines) {
+    const own = ids.get(id)!, states = [...own].map((one) => (stateOf.get(one) as { state: string }).state);
+    if (!own.size) continue;
+    if (states.includes("yes")) { left.push({ id, why: "answered" }); continue; }
+    if (states.includes("no")) { left.push({ id, why: "refused" }); continue; }
+    // All of it was one line. Without what stood beside it then, its papers can look like two.
+    const parts = waiting.filter((line) => (line.candidate === "tie" ? line.tieItems : line.items).some((item) => own.has(item.id))), whole = parts[0];
+    if (!whole) { left.push({ id, why: "changed" }); continue; }
+    const mine = <T extends { id: number }>(of: (line: AutoCandidate) => readonly T[]): T[] => parts.flatMap(of).filter((item) => own.has(item.id)).sort((a, b) => a.id - b.id);
+    const line: AutoCandidate = whole.candidate === "tie"
+      ? { ...whole, tieItems: mine((one) => (one.candidate === "tie" ? one.tieItems : [])) }
+      : { ...whole, items: mine((one) => (one.candidate === "fact" ? one.items : [])) };
+    const extraSources = (was.lent[id] ?? []).flatMap((one) => {
+      const row = db.prepare("SELECT * FROM suggestions WHERE id = ? AND state = 'waiting'").get(one) as SuggestionRow | undefined;
+      return row ? sourcesOf(row).map(({ source, passage }): ExtraStaySource => ({ suggestionId: one, identity: keyOf(source), source, passage, program: programOf(source) })) : [];
+    });
+    todo.push({ line, level, ...(extraSources.length ? { staySupport: { extraSources } } : {}), again: { accept: id, whole, was: target, made: made === 1, asWas: was } });
+  }
+  // The line that made a fact makes it again.
+  todo.sort((a, b) => candidateOrder(a.line)[0] - candidateOrder(b.line)[0] || candidateOrder(a.line)[1] - candidateOrder(b.line)[1] || Number(b.again!.made) - Number(a.again!.made));
+  return { todo, left };
+}
+
+/** The facts and ties on file that a paper which waits speaks against, or that the owner is asked about. A date that is open is no dispute. */
+function disputedNow(db: DatabaseSync, holds: Holds, facts: FactIdentities): { nodes: ReadonlySet<number>; ties: ReadonlySet<string> } {
+  const nodes = new Set<number>(), ties = new Set<string>();
+  const waiting = Number((db.prepare("SELECT count(*) AS n FROM suggestions WHERE state = 'waiting'").get() as { n: number }).n);
+  if (!waiting || (waiting > 500 && !canHaveDisputedWaiting(db, holds, facts))) return { nodes, ties };
+  for (const line of runAll(waitingForAuto(db))) {
+    if (line.candidate === "fact") {
+      if (line.fact && (line.against || hasBlockingQuestion(line.openQuestions))) nodes.add(Number(line.fact.row.id));
+    } else if (line.against || line.farAgainst || hasBlockingQuestion(line.openQuestions) || hasBlockingQuestion(line.farOpenQuestions)) {
+      ties.add(`${careerNodeKey(line.nearKind, line.name)}|${careerNodeKey(line.farKind, line.farName)}`);
+    }
+  }
+  // A paper that only says no has no line of its own.
+  for (const { what, from_source } of db.prepare("SELECT what, from_source FROM suggestions WHERE state = 'waiting' AND json_extract(what, '$.stance') = 'denies'").all() as Array<{ what: string; from_source: string }>) {
+    if (holds(from_source) !== null) continue;
+    const { sure, maybe } = factMatches(JSON.parse(what) as Change, facts);
+    for (const row of [...sure, ...maybe]) nodes.add(Number(row.id));
+  }
+  return { nodes, ties };
+}
+
+/** Lines in a hand, and the fewest that make one. */
+const HAND = 20, FEWEST = 5;
+/** Careful is spoken for only after this many lines taken in at wide were judged, and when fewer than this share were right. */
+const ENOUGH = 20, WELL = 0.9;
+
+type CareerKind = Parameters<typeof careerNodeKey>[0];
+interface EdgeEnds { relation: string; from_id: number; from_kind: CareerKind; from_name: string; to_id: number; to_kind: CareerKind; to_name: string }
+interface OpenLine { row: JudgedAccept; name: string; employer: string | null; ends: EdgeEnds | null }
+const IN_USE = `${JUDGED} WHERE a.state = 'active' ORDER BY a.pass_id DESC, a.id DESC`;
+
+/** The lines in use that can be judged now, one for each fact. With `only`, which of those. */
+function openToJudge(db: DatabaseSync, holds: Holds, all: readonly JudgedAccept[], only?: ReadonlySet<number>) {
+  const states = statesFor(db, holds), facts = factIdentities(db), disputed = disputedNow(db, holds, facts);
+  const evHolds = evidenceHolds(db, holds), aside = evidenceSetAside(db);
+  const judged = new Set(all.filter((row) => row.rating).map((row) => row.target));
+  const byTarget = new Map<string, JudgedAccept>();
+  for (const row of all) if (!judged.has(row.target) && (!only || only.has(row.id)) && (!byTarget.has(row.target) || row.made)) byTarget.set(row.target, row);
+  const edgeOn = db.prepare("SELECT e.relation, f.id AS from_id, f.kind AS from_kind, f.name AS from_name, t.id AS to_id, t.kind AS to_kind, t.name AS to_name FROM career_edges e JOIN career_nodes f ON f.id = e.from_id JOIN career_nodes t ON t.id = e.to_id WHERE e.id = ?");
+  const denied = db.prepare("SELECT id, source FROM career_evidence WHERE target = ? AND stance = 'denies'");
+  const rest = db.prepare("SELECT id, source FROM career_evidence WHERE target = ?");
+
+  const open: OpenLine[] = [];
+  for (const row of all) {
+    if (byTarget.get(row.target) !== row) continue;
+    const edge = row.target.startsWith("edge:"), id = edge ? edgeOf(row) : factOf(row);
+    if (!["taken_in", "gigradar", "waits"].includes(states(edge ? { edgeId: id } : { nodeId: id }).state)) continue;
+    if ((rest.all(row.target) as Array<{ id: number; source: string }>).some((one) => evHolds({ id: Number(one.id), source: one.source }) !== null)) continue;
+    if (heldAccept(db, row, { holds, states }) || (denied.all(row.target) as unknown[]).length) continue;
+    const ends = edge ? (edgeOn.get(id) as EdgeEnds | undefined) ?? null : null;
+    if (ends) {
+      const [from, to] = [careerNodeKey(ends.from_kind, ends.from_name), careerNodeKey(ends.to_kind, ends.to_name)];
+      if (disputed.nodes.has(ends.from_id) || disputed.nodes.has(ends.to_id) || disputed.ties.has(`${from}|${to}`) || disputed.ties.has(`${to}|${from}`)) continue;
+    } else if (edge || disputed.nodes.has(id)) continue;
+    const at = employerOfAccept(db, row, holds, states, facts);
+    if (at.employerHeld) continue;
+    open.push({ row, name: nameOfAccept(db, row, { holds, states })!, employer: at.employer, ends });
+  }
+  return { open, states, evHolds, aside };
+}
+
+/** What "wrong" would do to a line now, as its card says it. */
+function wrongOf(db: DatabaseSync, id: number, ctx: NameContext): Pick<JudgeLine, "under" | "keeps"> {
+  const { under, keeps } = goesWith(db, db.prepare(`${LOGGED} WHERE id = ?`).get(id) as unknown as Logged, ctx);
+  return { under, keeps };
+}
+
+/** The cards that are left of a hand, after an answer or an undo changed what they rest on. One that cannot be judged now is not among them. */
+export function judgeAgain(db: DatabaseSync, ids: readonly number[]): JudgeRest[] {
+  const holds = sourceHolds(db), { open, states } = openToJudge(db, holds, db.prepare(IN_USE).all() as unknown as JudgedAccept[], new Set(ids));
+  const still = new Set(open.map(({ row }) => Number(row.id)));
+  return ids.filter((id) => still.has(id)).map((id) => ({ id, ...wrongOf(db, id, { holds, states }) }));
+}
+
+/**
+ * A hand of lines to judge: in use, without a judgement, the newest pass first and the kinds mixed. One card for a
+ * fact, however many passes added to it. What is held or disputed, or has the owner's answer, is in no count either.
+ */
+export function judgeHand(db: DatabaseSync, opts: { fewest?: number } = {}): JudgeHand {
+  const lessons = readLessons(db), atWide = lessons.filter((one) => one.level === "wide" && one.rating !== "not_sure");
+  const tally = {
+    rated: lessons.length,
+    right: lessons.filter((one) => one.rating === "right").length,
+    careful: autoSettings(db).level === "wide" && atWide.length >= ENOUGH && atWide.filter((one) => one.rating === "right").length < atWide.length * WELL,
+  };
+  const all = hasTable(db, "auto_ratings") ? (db.prepare(IN_USE).all() as unknown as JudgedAccept[]) : [];
+  if (!all.length) return { lines: [], ...tally, open: 0 };
+  const holds = sourceHolds(db), { open, states, evHolds, aside } = openToJudge(db, holds, all);
+  if (open.length < (opts.fewest ?? FEWEST)) return { lines: [], ...tally, open: open.length };
+
+  // Pass by pass, one of each kind in turn.
+  const dealt: typeof open = [];
+  for (let at = 0; at < open.length && dealt.length < HAND; ) {
+    const pass = open[at]!.row.pass_id, kinds = new Map<string, typeof open>();
+    for (; at < open.length && open[at]!.row.pass_id === pass; at += 1) {
+      const one = open[at]!, list = kinds.get(one.row.line_kind);
+      if (list) list.push(one);
+      else kinds.set(one.row.line_kind, [one]);
+    }
+    for (let turn = 0; [...kinds.values()].some((list) => turn < list.length); turn += 1) for (const list of kinds.values()) if (list[turn]) dealt.push(list[turn]!);
+  }
+  const level = db.prepare("SELECT level FROM auto_passes WHERE id = ?");
+  const docNames = new Map<number, string>(), episodes = { byId: new Map<number, string>(), byExt: new Map<string, { id: number; title: string }>() };
+  const keyOf = sourceKeyOf(db);
+  const lines = dealt.slice(0, HAND).map(({ row, name, employer, ends }): JudgeLine => ({
+    id: Number(row.id),
+    pass: Number(row.pass_id),
+    level: (level.get(row.pass_id) as { level: AutoLevel }).level,
+    kind: row.line_kind,
+    name,
+    employer,
+    when: whenOfAccept(db, row, holds),
+    link: ends ? `sosia:edge/${edgeOf(row)}` : `sosia:fact/${factOf(row)}`,
+    made: row.made === 1,
+    ...wrongOf(db, row.id, { holds, states }),
+    ends: ends && { from: ends.from_name, to: ends.to_name, fromKind: ends.from_kind, toKind: ends.to_kind, relation: ends.relation },
+    sourcesList: sourcesOfAccept(db, row, holds, evHolds, aside, keyOf, docNames, episodes),
+  }));
+  return { lines, ...tally, open: open.length };
+}
+
+/** The papers of an undone line that are still here, and never more than it counted: its own, and those of the fact it only added to. */
+function papersLeft(db: DatabaseSync, row: { id: number; target: string; sources_count: number }, keyOf: ReturnType<typeof sourceKeyOf>): number {
+  const own = (db.prepare("SELECT s.* FROM auto_accept_suggestions l JOIN suggestions s ON s.id = l.suggestion_id WHERE l.accept_id = ?").all(row.id) as unknown as SuggestionRow[]).flatMap((one) => sourcesOf(one));
+  const filed = db.prepare("SELECT source FROM career_evidence WHERE target = ? AND source_kind <> 'owner'").all(row.target) as Array<{ source: string }>;
+  return Math.min(Number(row.sources_count), new Set([...own, ...filed].map((one) => keyOf(one.source))).size);
+}
+
+/** What a judgement teaches. Ids and words of this file only: no name, no employer, no word of a paper (D51). */
+export interface AutoLesson { id: number; line_kind: string; sources_count: number; level: AutoLevel; rule_version: string; rating: AutoRating; reason: AutoReason | null }
+
+/** Every judgement, without those whose paper is held. Never read by the training of the voice. */
+export function readLessons(db: DatabaseSync): AutoLesson[] {
+  if (!hasTable(db, "auto_ratings")) return [];
+  const rows = db
+    .prepare(
+      `SELECT a.id, a.target, a.state, a.line_kind, a.sources_count, p.level, p.rule_version, r.rating, r.reason
+       FROM auto_ratings r JOIN auto_accepts a ON a.id = r.accept_id JOIN auto_passes p ON p.id = a.pass_id ORDER BY a.id`,
+    )
+    .all() as unknown as Array<AutoLesson & { target: string; state: "active" | "undone" }>;
+  if (!rows.length) return [];
+  const holds = sourceHolds(db), states = statesFor(db, holds), evHolds = evidenceHolds(db, holds), aside = evidenceSetAside(db), keyOf = sourceKeyOf(db);
+  const docNames = new Map<number, string>(), episodes = { byId: new Map<number, string>(), byExt: new Map<string, { id: number; title: string }>() };
+  return rows
+    .filter((row) => !heldAccept(db, row, { holds, states }))
+    .map((row) => {
+      const { id, line_kind, level, rule_version, rating, reason } = row;
+      const inUse = row.state === "active" ? sourcesOfAccept(db, row, holds, evHolds, aside, keyOf, docNames, episodes).length : 0;
+      return { id: Number(id), line_kind, sources_count: inUse || papersLeft(db, row, keyOf), level, rule_version, rating, reason };
+    });
+}
+
+
+/** Writes the lessons beside the twin, one JSON object a line, for the owner's eyes only. */
+export function writeLessons(home: string): { file: string; lessons: number } {
+  const file = path.join(home, LESSONS_FILE), making = `${file}.new`;
+  const lessons = reading(home, readLessons);
+  fs.rmSync(making, { force: true });
+  fs.writeFileSync(making, lessons.map((one) => `${JSON.stringify(one)}\n`).join(""), { mode: 0o600, flag: "wx" });
+  fs.renameSync(making, file);
+  return { file, lessons: lessons.length };
 }
