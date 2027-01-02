@@ -142,6 +142,23 @@ export function plan(db: DatabaseSync, prints: ReadonlySet<string>): Plan {
     if (!wholeBigrams.has(`${tokens[0]} ${tokens[1]}`) || !wholeBigrams.has(`${tokens[tokens.length - 2]} ${tokens[tokens.length - 1]}`)) return false;
     return wholes.some((whole) => whole.includes(text));
   };
+  // The same sentence can stand in two papers. What the one that stays says itself does not go with the other.
+  const wordsThatStay = new Map<string, string>();
+  const docText = hasTable(db, "documents") ? db.prepare("SELECT text FROM documents WHERE id = ?") : null;
+  const talkText = hasTable(db, "episodes") ? db.prepare("SELECT id, source, body FROM episodes WHERE id = ?") : null;
+  const saidByAnother = (source: string, passage: string): boolean => {
+    const at = /^sosia:(document|recording)\/(\d+)(?:#|$)/.exec(source);
+    if (!at || isGone(result, source)) return false;
+    const key = `${at[1]}/${at[2]}`;
+    let words = wordsThatStay.get(key);
+    if (words === undefined) {
+      const row = (at[1] === "document" ? docText : talkText)?.get(Number(at[2])) as ((typeof episodes)[number] & { text?: string }) | undefined;
+      words = !row ? "" : ` ${keyTokens(foldText(row.text ?? turnsOf(row).join("\n"))).join(" ")} `;
+      wordsThatStay.set(key, words);
+    }
+    const said = keyTokens(foldText(passage)).join(" ");
+    return said !== "" && words.includes(` ${said} `);
+  };
 
   if (hasTable(db, "suggestions")) {
     const sourceColumn = hasColumn(db, "suggestions", "sources") ? "sources" : "'[]' AS sources";
@@ -189,7 +206,7 @@ export function plan(db: DatabaseSync, prints: ReadonlySet<string>): Plan {
     ? (db.prepare("SELECT evidence_id, source FROM held_evidence WHERE source IS NOT NULL").all() as Array<{ evidence_id: number; source: string }>).filter((row) => isGone(result, row.source)).map((row) => row.evidence_id)
     : []);
   for (const row of rows) {
-    if (quoting.has(row.id) || isGone(result, row.source) || ownerEvidence.has(row.source) || quotes(row.passage)) {
+    if (quoting.has(row.id) || isGone(result, row.source) || ownerEvidence.has(row.source) || (quotes(row.passage) && !saidByAnother(row.source, row.passage))) {
       result.evidence.add(Number(row.id));
       targets.add(row.target);
     }

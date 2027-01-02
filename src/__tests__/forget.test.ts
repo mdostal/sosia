@@ -68,6 +68,40 @@ async function rakuNotes(home: string): Promise<{ id: number; link: string; fact
 }
 
 describe("forgetting a document", () => {
+  it("keeps what another paper says itself, with its yes, when a paper with the same sentence is forgotten", async () => {
+    const home = twin();
+    const kept = await rakuNotes(home);
+    // An older version of the same notes: one line is the same, the other is its own.
+    const old = await addFile(home, { name: "raku-notes-old.md", bytes: Buffer.from(NOTES.split("\n").slice(0, 2).concat("The old pit was lined with brick.").join("\n")) }, { now: NOW });
+    const fact = Number(kept.fact.split("/")[1]);
+    const rows = () => read(home, (db) => db.prepare("SELECT source, passage, owner_confirmed FROM career_evidence WHERE target = ? ORDER BY id").all(`node:${fact}`));
+    const state = () => read(home, (db) => db.prepare("SELECT confirmation_state FROM career_nodes WHERE id = ?").get(fact));
+    const before = { rows: rows(), state: state() };
+    expect(before.rows.length).toBeGreaterThan(0);
+    const goes = forget(home, `sosia:document/${old.id}`, { now: NOW });
+    expect(goes.facts.gone).not.toContain("Raku firing");
+    expect({ rows: rows(), state: state() }).toEqual(before);
+    expect(holding(home, "lined with brick")).toEqual([]);
+    // Once the paper that stayed is forgotten too, nothing says it any more.
+    forget(home, kept.link, { now: NOW });
+    expect(rows()).toEqual([]);
+    expect(holding(home, MARKER)).toEqual([]);
+  });
+
+  it("takes out a quote of the forgotten paper that another source is named for but does not say", async () => {
+    const home = twin();
+    const notes = await rakuNotes(home);
+    const other = await addFile(home, { name: "other.md", bytes: Buffer.from("A page about something else entirely.") }, { now: NOW });
+    const quote = `I fire raku in the ${MARKER} pit every spring.`;
+    const db = new DatabaseSync(twinDbPath(home));
+    const node = upsertCareerNode({ kind: "skill", name: "Pit digging" }, { db, now: NOW });
+    addCareerEvidence({ nodeId: node.id }, { sourceKind: "document", source: `sosia:document/${other.id}#line=1`, passage: quote }, { db, now: NOW });
+    addCareerEvidence({ nodeId: node.id }, { sourceKind: "document", source: "elsewhere.txt", passage: quote }, { db, now: NOW });
+    db.close();
+    forget(home, notes.link, { now: NOW });
+    expect(holding(home, MARKER)).toEqual([]);
+  });
+
   it("leaves no trace of its words in any file of the folder, older snapshots and backups included", async () => {
     const home = twin();
     const notes = await rakuNotes(home);
