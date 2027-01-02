@@ -77,9 +77,10 @@ export async function get<T>(route: string, params: Record<string, string | numb
 }
 
 /** A change: PUT, POST or DELETE, with a JSON body or none. Like get, a key the server no longer takes is dropped. */
-export async function send<T>(method: "PUT" | "POST" | "DELETE", route: string, body?: unknown): Promise<T> {
+export async function send<T>(method: "PUT" | "POST" | "DELETE", route: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   const res = await fetch(route, {
     method,
+    ...(signal ? { signal } : {}),
     headers: { Authorization: `Bearer ${getKey() ?? ""}`, "Content-Type": "application/json" },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });

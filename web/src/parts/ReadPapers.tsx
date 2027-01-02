@@ -16,6 +16,7 @@ import type { Hold } from "../api/papers.ts";
 import type { ReadingPaperItem, ReadingStateAnswer, ReadingView } from "../api/reading.ts";
 import { addOpenHref, addReadHref, recordHref, waitingAutoHref } from "../route.ts";
 import { Shape } from "./Marks.tsx";
+import { resetSiteJob, siteLine, useSiteJob, WebsitePages } from "./WebsitePages.tsx";
 import { docIdOf, PaperHoldButton, PaperHoldNotSaved, PaperHoldStatusCell, type PaperHoldStore } from "./PaperHold.tsx";
 import {
   HOLD_BACK,
@@ -37,6 +38,7 @@ import {
   READ_START_FAILED,
   READ_STOP_FAILED,
   READ_TIME_AFTER_FIVE,
+  SITE_WORDS,
   readClockTime,
   readKindSummary,
   readPlural,
@@ -182,6 +184,9 @@ export function ReadPapers({
   const [busyAction, setBusyAction] = useState<null | "start" | "stop">(null);
   const [actionError, setActionError] = useState<ActionError | null>(null);
   const [listOpen, setListOpen] = useState(false);
+  // One thing at a time stands under both: a list of papers, or the website's pages.
+  const [siteOpen, setSiteOpen] = useState(false);
+  const site = useSiteJob();
   const [tab, setTab] = useState<ListTab>("goes");
   const [filter, setFilter] = useState("");
   const [pageCount, setPageCount] = useState(PAGE_SIZE);
@@ -397,6 +402,7 @@ export function ReadPapers({
       dirtyHeldRef.current = false;
       holds.refresh();
     }
+    if (siteOpen) closeSite(false);
     setListOpen(true);
     setTimeout(() => {
       listHeadingRef.current?.focus();
@@ -410,6 +416,42 @@ export function ReadPapers({
     setTimeout(() => {
       listOpenerRef.current?.focus();
       listOpenerRef.current = null;
+    }, 0);
+  };
+
+  // The taking may end while the part is closed, or after the screen was left and opened again:
+  // what is on file is asked for again, once for each result.
+  const sawTaken = useRef<string | null>(null);
+  useEffect(() => {
+    if (site.state !== "done") {
+      sawTaken.current = null;
+      return;
+    }
+    const result = `${site.list} ${site.taken} ${site.same}`;
+    if (sawTaken.current === result) return;
+    sawTaken.current = result;
+    void fetchReading();
+    onChanged();
+    if (!siteOpen) announce("status", siteLine(site));
+  }, [site, siteOpen, fetchReading, onChanged, announce]);
+
+  const openSite = () => {
+    setListOpen(false);
+    setSiteOpen(true);
+  };
+
+  const closeSite = (back = true) => {
+    setSiteOpen(false);
+    // What goes on, or waits to be ticked or read, is kept; a form or a refusal is not.
+    if (site.state === "ask" || site.state === "notext" || site.state === "done") resetSiteJob();
+    if (back) setTimeout(() => sectionRef.current?.querySelector<HTMLElement>("[data-site]")?.focus(), 0);
+  };
+
+  const goRead = () => {
+    closeSite(false);
+    setTimeout(() => {
+      sectionRef.current?.scrollIntoView?.({ block: "start" });
+      cardHeadingRef.current?.focus();
     }, 0);
   };
 
@@ -523,8 +565,23 @@ export function ReadPapers({
               mirror={mirror || currentView.mode === "mirror"}
               onChooseFiles={onChooseFiles}
               onAddPage={onAddPage}
+              siteOpen={siteOpen}
+              siteSays={siteOpen ? "" : siteLine(site)}
+              onSite={() => (siteOpen ? closeSite() : openSite())}
             />
           </div>
+
+          {siteOpen && (
+            <WebsitePages
+              mirror={mirror || currentView.mode === "mirror"}
+              onClose={() => closeSite()}
+              onChooseFiles={onChooseFiles}
+              onGoRead={goRead}
+              onChanged={onChanged}
+              announce={announce}
+              ended={ended}
+            />
+          )}
 
           {listOpen && (
             <div className="under mo-appear" id="under" onKeyDown={handleUnderKeyDown}>
@@ -1113,12 +1170,19 @@ function WhatIsIn({
   mirror,
   onChooseFiles,
   onAddPage,
+  siteOpen,
+  siteSays,
+  onSite,
 }: {
   view: ReadingView;
   mirror: boolean;
   onChooseFiles: () => void;
   onAddPage: () => void;
+  siteOpen: boolean;
+  siteSays: string;
+  onSite: () => void;
 }) {
+  const saysId = useId();
   return (
     <div className="in" id="in">
       <h3>What is in</h3>
@@ -1132,28 +1196,42 @@ function WhatIsIn({
               <span className="k">{label}</span>
               <span className={`w${k.in === 0 ? " soft" : ""}`}>{summary}</span>
               <span className="act">
-                {!mirror && k.in === 0 && (
-                  k.id === "said" ? (
+                {k.id === "site" ? (
+                  // On a copy too: the part opens and says why it cannot take pages.
+                  <button
+                    type="button"
+                    className="btn mo-press"
+                    data-site
+                    aria-expanded={siteOpen}
+                    aria-describedby={siteSays ? saysId : undefined}
+                    onClick={onSite}
+                  >
+                    {siteSays ? SITE_WORDS.open : k.in ? SITE_WORDS.findMorePages : SITE_WORDS.findItsPages}
+                    {siteSays && <span className="visually-hidden">: {label.toLowerCase()}</span>}
+                  </button>
+                ) : (
+                  !mirror &&
+                  k.in === 0 &&
+                  (k.id === "said" ? (
                     <a className="lk" href="#/talk">
                       Add
                     </a>
-                  ) : k.id === "site" ? (
-                    <button type="button" className="lk" onClick={onAddPage}>
-                      Add
-                    </button>
                   ) : (
                     <button type="button" className="lk" onClick={onChooseFiles}>
                       Add
                     </button>
-                  )
+                  ))
                 )}
               </span>
 
-              {k.id === "site" && k.in > 0 && !mirror && (
+              {k.id === "site" && (siteSays || (k.in > 0 && !mirror)) && (
                 <div className="more1 soft sm">
-                  <button type="button" className="lk" onClick={onAddPage}>
-                    {READ_SITE_ADD_NOTE}
-                  </button>
+                  {siteSays && <p id={saysId}>{siteSays}</p>}
+                  {k.in > 0 && !mirror && (
+                    <button type="button" className="lk" onClick={onAddPage}>
+                      {READ_SITE_ADD_NOTE}
+                    </button>
+                  )}
                 </div>
               )}
 

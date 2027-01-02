@@ -611,6 +611,71 @@ export const READ_START_FAILED = "Sosia could not start reading.";
 export const READ_STOP_FAILED = "Sosia could not stop reading.";
 export const READ_CLOSE_OFFERED = (ofName: string): string => `Offered, not read. Close to ${ofName}, which is longer.`;
 
+// ---- The website's pages, ticked and taken (rt-70). One words module.
+
+/** Two sentences of the server's, which the window puts into its own words. Pinned by app-pages.test.ts. */
+export const SERVER_OTHER_HOST = "That address is on another host.";
+export const SERVER_SCRIPT_ONLY = "This page shows nothing without scripts. Save it and add the file.";
+export const SERVER_NOT_REACHED = ["Sosia could not reach that address.", "That address could not be found."];
+
+export const SITE_WORDS = {
+  findItsPages: "Find its pages",
+  findMorePages: "Find more pages",
+  open: "Open",
+  yourWebsite: "Your website",
+  close: "Close",
+  addressLabel: "The address of your website",
+  addressHelp: "Sosia looks one step further on the same site, never on another, and lists 60 pages at most.",
+  notAnAddress: "That is no address of a website.",
+  notAnAddressMore: "It looks like this: https://marlo.example",
+  looking: (host: string) => `Looking for the pages of ${host}.`,
+  lookingMore: "This may take some minutes. You may leave this page and come back. Keep this window open.",
+  stop: "Stop looking",
+  listHeading: (n: number, host: string) => `${n.toLocaleString("en")} pages on ${host}. Tick the ones about your work.`,
+  oneHeading: (host: string) => `One page on ${host}`,
+  oneMore: "Sosia found no other pages from there.",
+  over60: "There are more than 60.",
+  over60More: "These are the first 60; add others by their address.",
+  maybeMore: "There may be more pages: Sosia did not look at all of them. Add others by their address.",
+  noTitle: "No title",
+  onFile: "On file already. Tick it to look for a newer version.",
+  take: (n: number) => (n ? `Take ${readPlural(n, "page")}` : "Take no page"),
+  all: "All",
+  none: "None",
+  tickSome: "Tick the pages you want.",
+  ticked: (n: number) => `${n.toLocaleString("en")} ticked.`,
+  taking: (n: number) => `Taking ${readPlural(n, "page")}.`,
+  takingMore: "You may leave this page and come back. It goes on while this window is open.",
+  taken: (n: number) => `${n.toLocaleString("en")} taken.`,
+  nothingTaken: "Nothing was taken.",
+  onFileNow: (n: number) => `${n === 1 ? "It is on file now, but not read" : "They are on file now, but not read"} for where things belong.`,
+  unchanged: (n: number) => `${n === 1 ? "1 page was" : `${n.toLocaleString("en")} pages were`} on file already, with the same words.`,
+  goRead: "Go to Read my papers",
+  missedHeading: (n: number, left: boolean) =>
+    `${n.toLocaleString("en")} ${left ? (n === 1 ? "was not taken" : "were not taken") : "could not be read"}:`,
+  leftTheSite: "Not taken: it leads to another site.",
+  tryAgain: "Try again",
+  trying: "Trying…",
+  addFile: "Add the file",
+  otherAddress: "Another address",
+  notOpened: "Not opened.",
+  awayMore: (host: string) => `${host} leads to another site. Give that address if it is yours.`,
+  unreached: (host: string) => `Sosia could not open ${host}.`,
+  unreachedMore: "Nothing was taken. Look at the address, and try again.",
+  lookFailed: "Sosia could not look for the pages.",
+  lookFailedMore: "Nothing was taken. Try again.",
+  nothingChanged: "Nothing was changed.",
+  takeUnknown: "Sosia could not say what was taken.",
+  takeUnknownMore: "Some pages may be on file. Look under Added lately before you try again.",
+  mirrorBefore: "This twin is a copy of what GigRadar holds, so it cannot take pages. Make it your own first, in ",
+  mirrorLink: "Settings, Your records",
+  // On the line "Your website" while the part is closed.
+  lineList: (n: number) => (n === 1 ? "One page found." : `${n.toLocaleString("en")} pages found. Tick the ones you want.`),
+  lineDone: (taken: number, not: number) => `${taken.toLocaleString("en")} taken${not ? `, ${not.toLocaleString("en")} not` : ""}.`,
+  saidFound: (n: number, host: string) => `${readPlural(n, "page")} found on ${host}.`,
+  saidMissed: (n: number) => `${n.toLocaleString("en")} not taken.`,
+};
+
 export function readPlural(count: number, one: string, many = `${one}s`): string {
   return `${count.toLocaleString("en")} ${count === 1 ? one : many}`;
 }

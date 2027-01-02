@@ -7989,6 +7989,175 @@ html:has(.yu-axis) {
   min-width: 7.5rem;
 }
 
+/* The website's pages, ticked and taken (rt-70, brief C section 5). */
+.rp .kinds .more1 p {
+  margin: 0;
+  padding: 3px 0;
+  overflow-wrap: anywhere;
+}
+
+.rp .site-part > p,
+.rp .site-part .do1 {
+  margin: var(--space-2) 0 0;
+}
+
+.rp .site-part h4 {
+  margin: var(--space-4) 0 0;
+  font: 700 var(--text-base) / 1.25 var(--font-heading);
+}
+
+.rp .site-part .site-now {
+  overflow-wrap: anywhere;
+}
+
+.rp .site-part .site-now:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.rp .ask1 {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-end;
+  margin-top: 12px;
+}
+
+.rp .ask1 label {
+  flex: 1 1 18rem;
+  max-width: 32rem;
+  min-width: 0;
+}
+
+.rp .ask1 + p {
+  margin-top: 10px;
+}
+
+.rp .site-part .nosave {
+  margin-top: 6px;
+}
+
+.rp .site-part .nosave p {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.rp .site,
+.rp .missed {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0 0;
+}
+
+.rp .page1 {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr);
+  gap: 2px 14px;
+  align-items: center;
+  min-height: 52px;
+  padding: 7px 0;
+  border-top: 1px solid var(--line);
+  cursor: pointer;
+}
+
+.rp .page1 input {
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  accent-color: var(--ink);
+}
+
+.rp .page1 .t {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+  gap: 0 24px;
+  overflow-wrap: anywhere;
+}
+
+.rp .page1 .a {
+  color: var(--soft);
+}
+
+.rp .page1 .n1 {
+  grid-column: 2;
+}
+
+.rp .missed li {
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+.rp .missed li p {
+  margin: 4px 0;
+}
+
+/* The button that takes the pages stays in sight under the list. */
+.rp .take {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+  padding: 10px 0;
+  background: var(--paper);
+  border-top: 1.5px solid var(--edge);
+}
+
+.rp .take .take-go {
+  min-width: 10.5rem;
+}
+
+.rp .take .take-go[aria-disabled="true"] {
+  background: none;
+  border-color: var(--edge);
+  color: var(--soft);
+  cursor: default;
+}
+
+html:has(.rp .take) {
+  scroll-padding-bottom: 5.5rem;
+}
+
+@container (max-width: 40rem) {
+  .rp .page1 .t {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 760px) {
+  .rp .take {
+    bottom: calc(var(--bar-h) + env(safe-area-inset-bottom, 0px) - 1px);
+  }
+
+  html:has(.rp .take) {
+    scroll-padding-bottom: calc(var(--bar-h) + 5.5rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  .rp:has(.rp-stopbar) .take {
+    bottom: calc(var(--bar-h) + env(safe-area-inset-bottom, 0px) + 61px);
+  }
+
+  html:has(.rp-stopbar):has(.rp .take) {
+    scroll-padding-bottom: calc(var(--bar-h) + 13.5rem + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+/* Low windows, and very large text on a narrow one: the button stands in the text. */
+@media (max-height: 479px) {
+  .rp .take {
+    position: static;
+  }
+}
+
+@container (max-width: 17rem) {
+  .rp .take {
+    position: static;
+  }
+}
+
 /* Home quiet one-line notice. */
 .athome {
   display: flex;

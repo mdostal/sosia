@@ -30,13 +30,13 @@ test("before start: shows counts, certs without leaking held names, close versio
   await expect(section).not.toContainText("SECRET_HELD_WORD_42");
   await expect(section).not.toContainText("SECRET_CERT_WORD_99");
 
-  // What is in: certificates missing/held + site note + no pre-rt-70/rt-103 buttons.
+  // What is in: certificates missing/held + site note and its button + no pre-rt-103 buttons.
   await expect(section).toContainText("Harbour safety");
   await expect(section).toContainText("The certificate itself is not on file.");
   await expect(section).toContainText("Kiln inspection");
   await expect(section).toContainText("held, not shown");
   await expect(section).toContainText("Add another page by its address.");
-  await expect(section.getByRole("button", { name: /Find its pages/i })).toHaveCount(0);
+  await expect(section.getByRole("button", { name: "Find its pages" }).or(section.getByRole("button", { name: "Find more pages" }))).toHaveCount(1);
   await expect(section.getByRole("button", { name: /Type it in/i })).toHaveCount(0);
 
   // Open the paper list, inspect Close versions, hold one paper from Going, then close with Escape.
