@@ -57,6 +57,9 @@ Sosia is a digital twin of one person that can prove what it says. This page onl
 - **Theme** — a skill, subject or project and its moments over the years.
 - **Connection** — two things that belong together, with the reasons why.
 - **Strong** — proof 2 or more, confirmed, and moments in at least 3 sources. A rule, not a score.
+- **Giver group** — in Record's Certificates tab, the certificates of one giver with three or more, under "Giver, N". Groups start open; a closed one stays closed for the session.
+- **The certificate itself** — a paper that is the certificate, not a resume or profile that names it. When none is on file, the opened page says "The certificate itself is not on file" and offers Add it.
+- **Your own word** — a certificate with no paper that the owner typed: it rests on what they said.
 - **Hardly shown** — strong, and missing from the owner's public sources.
 - **Public copy** — `public.db`, a new file with only what the owner made public.
 - **Ask my twin** — the page on the owner's website that reads the public copy.
