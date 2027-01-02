@@ -488,7 +488,7 @@ test("rt-82 states: empty twin, nothing-found search, and load error with Try ag
   await openWindow(page, await serve("empty"));
   await ready(page);
   await page.goto(page.url().replace(/#.*$/, "") + "#/record");
-  await expect(page.getByRole("region", { name: "No jobs" })).toContainText("No jobs on file yet. That does not mean there were none.");
+  await expect(page.getByRole("region", { name: "No jobs" })).toContainText("No jobs to show here. That does not mean there were none.");
   await expect(page.getByRole("link", { name: "Add a paper" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Tell your twin about it" })).toBeVisible();
 

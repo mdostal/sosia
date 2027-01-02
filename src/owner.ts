@@ -16,6 +16,7 @@ import { changeKey, KeptChangeSchema, DOCUMENT, levelAfterTest, levelOnFile, sai
 import { EPISODE, GONE, ownerNames, recordingOf, sourceHolds, type EpisodeRow, type Holds } from "./recording-hold.ts";
 import { careerStateSnapshot, edgesShown, statesFor, type PieceState, type Stated } from "./state.ts";
 import { open, clock, deniedFacts, PROOF_MEANS, standings, type Level, type Proof, type Standing } from "./twin.ts";
+import { lookAround, presenceOf, silent, type Presence, type Unfiltered } from "./presence.ts";
 import { roleWorkIn, TECH_RELATIONS } from "./role-work.ts";
 
 /** A page of a list. Pass `next` back as `after` for the page after it; null means this was the last. */
@@ -109,6 +110,8 @@ export interface FactRow {
   from: string | null;
   /** End date on file, "going" when ongoing, or latest tied work year for a technology. */
   to: string | null;
+  /** For each thing a row or a page can speak of: shown, held, or nothing on file (src/presence.ts). */
+  presence?: Presence;
   /** Only on one fact's own row (`one`): every place a technology was used. */
   usedAt?: NamedFact[];
   /** Only on one fact's own row: what a client is a client of. */
@@ -375,6 +378,8 @@ export interface NamedFact {
   id: number;
   kind: CareerNodeKind;
   name: string;
+  /** A role at more than one employer: it is named with them, and none of them counts as the place. */
+  at?: NamedFact[];
 }
 
 export function listFacts(
@@ -623,7 +628,57 @@ export function listFacts(
   };
   const named = (nodeId: number): NamedFact => {
     const node = lightById.get(nodeId)!;
-    return { id: nodeId, kind: node.kind, name: node.name };
+    const fact: NamedFact = { id: nodeId, kind: node.kind, name: node.name };
+    // A role at several employers may be that many jobs of one title: nothing says which the tie is about.
+    const at = node.kind === "role" ? employersOfVisibleNode(nodeId) : [];
+    return at.length > 1 ? { ...fact, at: at.map((e) => named(e.id)) } : fact;
+  };
+  /** As a row names a place: a role at several employers with all of them. */
+  const placeName = (fact: NamedFact): string => (fact.at ? `${fact.name} at ${fact.at.map((a) => a.name).join(" and ")}` : fact.name);
+  // Every tie that is not withdrawn, held ones too: what is only held must not be said to be missing.
+  const unfiltered = (() => {
+    const withdrawn = new Set((db.prepare("SELECT id FROM career_edges WHERE invalidated_at IS NOT NULL").all() as Array<{ id: number }>).map((r) => Number(r.id)));
+    const all = new Map<number, Array<{ id: number; a: number; b: number; relation: string }>>();
+    for (const edge of snap.edges) {
+      if (withdrawn.has(edge.id)) continue;
+      for (const end of [edge.a, edge.b]) {
+        const list = all.get(end);
+        if (list) list.push(edge);
+        else all.set(end, [edge]);
+      }
+    }
+    return all;
+  })();
+  const papered = new Set<string>();
+  const heldTargets = (() => {
+    const targets = pageIds.flatMap((id) => [`node:${id}`, ...(unfiltered.get(id) ?? []).map((edge) => `edge:${edge.id}`)]);
+    if (hasTable(db, "career_skill_versions")) {
+      const versions = db.prepare("SELECT id, skill_id FROM career_skill_versions WHERE skill_id IN (SELECT value FROM json_each(?))").all(JSON.stringify(pageIds)) as Array<{ id: number; skill_id: number }>;
+      targets.push(...versions.map((v) => `version:${v.id}`));
+    }
+    const found = new Set<string>();
+    const rows = db.prepare("SELECT id, source, target FROM career_evidence WHERE target IN (SELECT value FROM json_each(?))").all(JSON.stringify(targets)) as Array<{ id: number; source: string; target: string }>;
+    const versionOf = new Map<string, number>();
+    if (hasTable(db, "career_skill_versions")) for (const v of db.prepare("SELECT id, skill_id FROM career_skill_versions").all() as Array<{ id: number; skill_id: number }>) versionOf.set(`version:${v.id}`, Number(v.skill_id));
+    for (const row of rows) {
+      papered.add(row.target);
+      if (holds(row) === null) continue;
+      const skill = versionOf.get(row.target);
+      found.add(skill === undefined ? row.target : `node:${skill}`);
+    }
+    return found;
+  })();
+  const graph: Unfiltered = {
+    touching: (nodeId) => unfiltered.get(nodeId) ?? [],
+    edgeState: (edgeId) => snap.edgeStates.get(edgeId)?.state ?? "denied",
+    node: (nodeId) => {
+      if (!liveNodeIds.has(nodeId)) return null;
+      const node = lightById.get(nodeId)!;
+      const { from, to } = datesOfLight(node);
+      return { kind: node.kind, state: states({ nodeId }).state, from: from !== null, to: to !== null };
+    },
+    hasPaper: (target) => papered.has(target),
+    heldPaper: (target) => heldTargets.has(target),
   };
   /** For whom a client is a client: of which projects, and at which employers (or, with none on file, in which role). */
   const clientTies = (client: number): NonNullable<FactRow["clientOf"]> => {
@@ -632,9 +687,10 @@ export function listFacts(
       ...(visibleIn.get(client) ?? []).map((e) => ({ id: e.from, relation: e.relation })),
     ].filter((e) => e.relation === "client_of" || e.relation === "part_of");
     const ids = [...new Set(tied.map((e) => e.id))].sort((a, b) => a - b);
+    // The employer of a role, where it has exactly one: else the role itself.
     const placesOf = (role: number) => {
       const at = employersOfVisibleNode(role);
-      return at.length ? at.map((e) => e.id) : [role];
+      return at.length === 1 ? [at[0]!.id] : [role];
     };
     const kindOf = (nodeId: number) => lightById.get(nodeId)!.kind;
     return ids.flatMap((other) => {
@@ -723,6 +779,7 @@ export function listFacts(
       }
       const rawSpans: Array<{ from: string; to: string | null }> = [];
       const jobEntries: Array<{ name: string; sortKey: number; id: number }> = [];
+      const placeEntry = (nodeId: number, sortKey: number) => jobEntries.push({ name: placeName(named(nodeId)), sortKey, id: nodeId });
       for (const wid of workIds) {
         const w = lightById.get(wid)!;
         const d = datesOfLight(w);
@@ -730,13 +787,13 @@ export function listFacts(
         const sortKey = d.to === "going" ? 9999 : (yearOf(d.to) ?? yearOf(d.from) ?? 0);
         if (w.kind === "role" || w.kind === "project") {
           const emps = employersOfVisibleNode(w.id);
-          if (emps.length) {
-            for (const emp of emps) jobEntries.push({ name: emp.name, sortKey, id: emp.id });
+          if (emps.length && !(w.kind === "role" && emps.length > 1)) {
+            for (const emp of emps) placeEntry(emp.id, sortKey);
           } else {
-            jobEntries.push({ name: w.name, sortKey, id: w.id });
+            placeEntry(w.id, sortKey);
           }
         } else {
-          jobEntries.push({ name: w.name, sortKey, id: w.id });
+          placeEntry(w.id, sortKey);
         }
       }
       jobEntries.sort((a, b) => (b.sortKey !== a.sortKey ? b.sortKey - a.sortKey : a.id - b.id));
@@ -756,7 +813,27 @@ export function listFacts(
 
     if (row.kind === "client" && opts.one !== undefined) clientOf = clientTies(id);
 
+    const around = lookAround(graph, id);
+    const sources = sourceCounts.get(id) ?? 0;
+    const found = presenceOf(
+      // A role's row counts what is placed with it; what stands elsewhere in sight is not its own.
+      row.kind === "role" ? { ...around, project: { shown: false, held: around.project.held }, client: { shown: false, held: around.client.held }, technology: { shown: false, held: around.technology.held } } : around,
+      {
+        sources: sources > 0,
+        employer: employerEntries.length > 0,
+        project: (projects ?? 0) > 0,
+        client: (clients ?? 0) > 0,
+        technology: (technologies ?? 0) > 0,
+        used: (whereField?.names.length ?? 0) > 0,
+        start: from !== null,
+        end: to !== null,
+      },
+    );
+    // Of what the owner said no to, or withdrew, nothing is said to be missing: its work is left out, not absent.
+    const presence = row.invalidated_at !== null || stated.state === "denied" ? silent() : found;
+
     return {
+      presence,
       link: `sosia:fact/${id}`,
       kind: row.kind,
       name: row.name,
@@ -785,7 +862,7 @@ export function listFacts(
       life: lifeOf(node?.attributes),
       lifeWords: lifeWords(lifeOf(node?.attributes)),
       ...((mark) => ({ years: mark.years, practiceWords: mark.words }))(practiceSpan({ validFrom: node?.validFrom ?? null, validTo: node?.validTo ?? null, lastPracticedAt: row.last_practiced_at, attributes: node?.attributes ?? {} }, pieceDates.get(id) ?? [], now.toISOString())),
-      sources: sourceCounts.get(id) ?? 0,
+      sources,
       state: stated.state,
       takenIn: stated.takenIn,
       from,

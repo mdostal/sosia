@@ -227,6 +227,8 @@ export interface FactRow {
   where?: { names: string[]; more: number };
   /** Visible technologies under a job or project (up to 3 names, most used first then by name, plus how many more). */
   technologyList?: { names: string[]; more: number; kinds?: Array<string | null> };
+  /** Shown, held, or nothing on file, for each thing the row can speak of (src/presence.ts). */
+  presence?: Record<"sources" | "employer" | "project" | "client" | "technology" | "used" | "under" | "start" | "end", "there" | "not_shown" | "none">;
 }
 
 /** One source at one time: one recording, or one document. A null date is undated, never guessed. */

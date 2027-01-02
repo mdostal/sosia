@@ -40,8 +40,8 @@ export interface Piece {
   project?: string | null;
   /** Only where a source says the work was freelance. */
   freelance?: boolean;
-  /** The head of an opened page: `sources` are those that name this thing itself, none of them the owner's word unless they said yes. */
-  itself?: boolean;
+  /** Nothing is said of sources where there is none: the opened page says that itself (head-words.ts). */
+  quiet?: boolean;
   forWhom?: string | null;
   /** talk: moment nth of `of`; tied to work or not. */
   nth?: number;
@@ -141,7 +141,7 @@ const sides = (p: Part, what: "from" | "to" | "at", years: boolean) =>
   list(unique(some<string>(valuesOf(p, what)).filter((v) => v !== "going").map((v) => (years ? yearOf(v) : say(v)))), "or");
 
 /** Dates as they are on file, never filled in. `years`: only the years, for what takes them from a job. */
-function dates(p: Part, years = false): string[] {
+export function dates(p: Part, years = false): string[] {
   const from = sides(p, "from", years);
   if (p.differ?.what === "to" && ends(p).includes("going")) return [`${from} to ${sides(p, "to", years)}, or still going`];
   if (p.to === "going") return [`since ${from}`];
@@ -254,7 +254,7 @@ function plainWhen(p: Piece): string[] {
     case "client":
       return [...time, at ? `a client ${at}` : p.freelance ? "a client of your freelance work" : "a client"];
     case "result":
-      return some<string>([p.project ? `from ${some<string>([p.project, at]).join(" ")}` : at || (!p.tied && "not tied to any work")]);
+      return [p.project ? `from ${some<string>([p.project, at]).join(" ")}` : at || "not tied to any work"];
     case "technology":
       return technologyWhen(p);
     case "skill":
@@ -318,9 +318,8 @@ function sureParts(p: Part, on: Place, canAnswer: boolean): SurePart[] {
   const there = p.kind === "technology" && Boolean(p.job || p.project || p.freelance);
   const about = there ? `${count(n, "source")} ${n === 1 ? "says" : "say"} you used it there` : n > 1 ? `${n} sources agree` : "1 source";
   const says = (text: string, heard = text): SurePart => ({ text, state, heard });
-  // On a thing's own page, none means none on file; it is the owner's word only where they gave it, and nothing is held.
-  const none = !p.itself ? "only your own word" : p.held ? "" : state === "yes" ? "only your own word" : "no source on file";
-  const counted = n || !p.itself ? about : none;
+  const none = p.quiet ? "" : "only your own word";
+  const counted = n || !p.quiet ? about : "";
   const first = (text: string): SurePart[] => (text ? [{ text }] : []);
   switch (state) {
     case "yes":
@@ -340,7 +339,7 @@ function sureParts(p: Part, on: Place, canAnswer: boolean): SurePart[] {
       return [says("sources disagree:", "sources disagree"), { text: `${yes} ${yes === 1 ? "says" : "say"} ${there ? "you used it there" : "it is so"}, ${no} ${no === 1 ? "says" : "say"} no` }, ...more];
     }
     case "youno":
-      return [says("you said no"), ...first(n ? about : "no source"), ...more];
+      return [says("you said no"), ...first(n ? about : p.quiet ? "" : "no source"), ...more];
     default:
       return more; // "Says no" belongs to one source, not to a piece: that piece is in dispute
   }

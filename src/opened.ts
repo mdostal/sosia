@@ -11,6 +11,7 @@ import { readWrittenDate } from "./graph/dates.ts";
 import { careerNodeKey, type CareerEdgeRelation, type CareerNodeKind } from "./graph/index.ts";
 import { datesOfRow, severalEmployers } from "./graph/store.ts";
 import { listFacts, sourceNames, type FactRow } from "./owner.ts";
+import { RELATIONS, type Presence, type Relation } from "./presence.ts";
 import { roleWorkIn, TECH_KINDS, TECH_RELATIONS, type WorkTie } from "./role-work.ts";
 import { sourceHolds } from "./recording-hold.ts";
 import { edgesShown, statesFor, type PieceState, type Stated } from "./state.ts";
@@ -67,16 +68,14 @@ export interface Opened {
 export interface OpenedHead {
   /** Distinct sources that name this thing: the number its row shows. */
   sources: number;
+  /** For each thing the page can speak of: shown, held, or nothing on file (src/presence.ts). */
+  presence: Presence;
   /** Its own sources that are held. */
   heldSources: number;
   /** A technology's years of use. */
   useSpans?: NonNullable<FactRow["useSpans"]>;
   usedAt?: NonNullable<FactRow["usedAt"]>;
   clientOf?: NonNullable<FactRow["clientOf"]>;
-  /** Not withdrawn, but held: a tie that cannot be shown. */
-  heldTies: boolean;
-  /** No tie on file at all, shown or held. */
-  alone: boolean;
 }
 
 interface NodeRow {
@@ -347,17 +346,30 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
   const evLinkOf = (ev: EvidenceRow): string =>
     ev.source.startsWith("sosia:") || /^https?:\/\//i.test(ev.source) ? ev.source : `sosia:evidence/${ev.id}`;
 
-  const headOfRoot = (): OpenedHead => {
+  /** The fact's own row, and for an employer or a role what the page itself lists and what it keeps back. */
+  const headOfRoot = (groups: readonly OpenedGroup[] = [], heldLines: readonly CareerNodeKind[] = []): OpenedHead => {
     const row = listFacts(db, { one: root.id }).items[0];
-    const ties = loadEdgesTouching(db, [root.id]);
+    const presence = row?.presence ?? (Object.fromEntries(RELATIONS.map((r) => [r, "not_shown"])) as Presence);
+    const listed = (relation: Relation, ...kinds: GroupKind[]) => {
+      if (groups.some((g) => g.lines.some((l) => kinds.includes(g.kind) || l.under?.some((u) => kinds.includes(u.kind))))) presence[relation] = "there";
+    };
+    listed("employer", "employers");
+    listed("project", "projects");
+    listed("client", "clients");
+    listed("technology", "technologies");
+    listed("used", "employers", "projects");
+    listed("under", ...ROLE_GROUP_ORDER, ...EMPLOYER_GROUP_ORDER);
+    for (const kind of heldLines) {
+      const relation: Relation | null = kind === "project" ? "project" : kind === "client" ? "client" : TECH_KINDS.has(kind) ? "technology" : null;
+      for (const one of relation ? ([relation, "under"] as const) : (["under"] as const)) if (presence[one] === "none") presence[one] = "not_shown";
+    }
     return {
       sources: row?.sources ?? 0,
+      presence,
       heldSources: row?.held ?? 0,
       ...(row?.useSpans ? { useSpans: row.useSpans } : {}),
       ...(row?.usedAt ? { usedAt: row.usedAt } : {}),
       ...(row?.clientOf ? { clientOf: row.clientOf } : {}),
-      heldTies: ties.some((edge) => states({ edgeId: edge.id }).state === "held"),
-      alone: ties.length === 0,
     };
   };
 
@@ -920,6 +932,7 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
     groups,
     numbered: toNumbered(),
     held: heldCount,
-    head: headOfRoot(),
+    // Of the held pieces only a waiting line is not in the ties the row looked through; it says what it is.
+    head: headOfRoot(groups, [...countedWaitingHeldKeys].map((key) => key.split("|")[1] as CareerNodeKind)),
   };
 }

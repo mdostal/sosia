@@ -1,0 +1,169 @@
+// Made-up careers for record-says.test.tsx: what was written is kept beside the twin, so that every sentence can be
+// checked against it and not against the code that made the sentence. The core is loaded by computed paths, so that
+// the window's typecheck does not follow it.
+import path from "node:path";
+
+import type { FactRow } from "../api.ts";
+import type { Opened } from "../parts/Page.tsx";
+
+const core = (file: string): Promise<any> => import(/* @vite-ignore */ new URL(`../../../src/${file}`, import.meta.url).href);
+
+export type Kind =
+  | "employer" | "role" | "project" | "client" | "outcome" | "skill" | "concept" | "methodology"
+  | "certification" | "education" | "coursework" | "domain" | "deployment" | "milestone";
+/** "plain": confirmed, no paper. "paper": an open one. "sealed": confirmed, its paper held. The rest as named. */
+export type Fate = "plain" | "paper" | "sealed" | "waits" | "held" | "denied" | "gone";
+export interface MadeNode {
+  id: number;
+  kind: Kind;
+  name: string;
+  fate: Fate;
+  from: string | null;
+  to: string | null;
+}
+export interface MadeTie {
+  from: number;
+  to: number;
+  relation: string;
+  fate: Fate;
+}
+export interface Waiting {
+  /** The piece on file the line would tie to. */
+  to: number;
+  kind: Kind;
+  name: string;
+}
+export interface Career {
+  /** Which of the careers it is: the same number makes the same one. */
+  n: number;
+  nodes: Map<number, MadeNode>;
+  ties: MadeTie[];
+  waiting: Waiting[];
+  names: string[];
+  pieces: Array<{ id: number; kind: Kind; page: Opened | null; row: FactRow | undefined }>;
+}
+
+const DATES: Array<[string | null, string | null]> = [
+  [null, null], ["2011", null], [null, "2013"], [null, "2031"], ["2012-03", "2014-05"], ["2016", "going"], ["2018", "2018"], [null, null],
+];
+
+export async function* careers(dir: string, first: number, count: number): AsyncGenerator<Career> {
+  const [store, home, openedMod, owner, holdMod, record] = await Promise.all(
+    ["graph/store.ts", "home.ts", "opened.ts", "owner.ts", "paper-hold.ts", "record.ts"].map(core),
+  );
+  const { DatabaseSync } = await import("node:sqlite");
+  for (let n = first; n < first + count; n += 1) {
+    let seed = 7919 * (n + 1) + 13;
+    const roll = (m: number) => {
+      seed = (seed * 48271) % 2147483647;
+      return seed % m;
+    };
+    const dir_ = path.join(dir, `c${n}`);
+    home.createTwin(home.twinDbPath(dir_), "own").close();
+    const db = new DatabaseSync(home.twinDbPath(dir_));
+    home.setMeta(db, "owner_names", JSON.stringify(["Marlo Quill"]));
+    const doc = (name: string, text: string) => record.addDocument(dir_, { name: `${name}.txt`, text });
+    const open = doc("open", "Seen at work.");
+    const sealed = doc("sealed", "Kept away.");
+    const against = doc("against", "Not so.");
+
+    const nodes = new Map<number, MadeNode>();
+    const ties: MadeTie[] = [];
+    const waiting: Waiting[] = [];
+    let serial = 0;
+    // Most pieces are plain; one in three of the others meets one of the fates.
+    const fateOf = (): Fate => (["plain", "plain", "plain", "plain", "plain", "plain", "paper", "paper", "sealed", "waits", "held", "held", "denied", "gone"] as const)[roll(14)]!;
+    const evidence = (target: object, fate: Fate) => {
+      const paper = fate === "paper" ? open : fate === "sealed" || fate === "held" ? sealed : fate === "denied" ? against : null;
+      if (!paper) return;
+      const passage = paper === open ? "Seen at work." : paper === sealed ? "Kept away." : "Not so.";
+      store.addCareerEvidence(target, { sourceKind: "document", source: `${paper.link}#line=1`, passage, ...(fate === "denied" ? { stance: "denies" } : { ownerConfirmed: fate === "paper" || fate === "sealed" }) }, { db });
+    };
+    const confirmed = (fate: Fate) => (fate === "plain" || fate === "paper" || fate === "sealed" || fate === "gone" ? { confirmationState: "owner_confirmed" } : {});
+    const NAMES: Record<string, string> = { employer: "Loomworks", role: "Weaver", project: "Shuttle", client: "Tansy", outcome: "Fewer knots", skill: "Rust", concept: "Queues", methodology: "Pairing", certification: "Knot badge", education: "Dye school", coursework: "Knots course", domain: "Textiles", deployment: "Mill floor", milestone: "First bolt" };
+    const node = (kind: Kind): number => {
+      const fate = fateOf();
+      let [from, to] = DATES[roll(DATES.length)]!;
+      if (to === "going" && !["role", "employer", "client", "project", "education", "certification"].includes(kind)) to = null;
+      const name = `${NAMES[kind]} ${(serial += 1)}`;
+      const id: number = store.upsertCareerNode(
+        { kind, name, identityKey: `k${serial}`, ...(from ? { validFrom: from } : {}), ...(to && to !== "going" ? { validTo: to } : {}), ...(to === "going" ? { attributes: { end: "present" } } : {}), ...confirmed(fate) },
+        { db },
+      ).id;
+      evidence({ nodeId: id }, fate);
+      if (fate === "gone") db.prepare("UPDATE career_nodes SET invalidated_at = '2026-01-01T00:00:00Z' WHERE id = ?").run(id);
+      nodes.set(id, { id, kind, name, fate, from, to });
+      return id;
+    };
+    const join = (from: number, to: number, relation: string, chance = 2) => {
+      if (roll(chance + 1) === 0 || ties.some((t) => t.from === from && t.to === to && t.relation === relation)) return;
+      const fate = fateOf();
+      const id: number = store.linkCareerNodes({ fromId: from, toId: to, relation, ...confirmed(fate) }, { db }).id;
+      evidence({ edgeId: id }, fate);
+      if (fate === "gone") store.invalidateCareerEdge(id, { db });
+      ties.push({ from, to, relation, fate });
+    };
+    const some = (most: number, kind: Kind) => Array.from({ length: roll(most + 1) }, () => node(kind));
+
+    db.exec("BEGIN");
+    // One career in four has work only under its roles; one in three a role at two employers.
+    const employers = some(2, "employer");
+    const roles = [node("role"), ...(roll(2) ? [node("role")] : [])];
+    const projects = some(3, "project");
+    const underRolesOnly = roll(4) === 0;
+    roles.forEach((role, i) => {
+      for (const emp of employers) if (i === 0 || roll(2)) join(role, emp, "role_at", 5);
+    });
+    for (const project of projects) {
+      for (const role of roles) join(project, role, "part_of", 1);
+      if (!underRolesOnly) for (const emp of employers) join(project, emp, "part_of", 1);
+    }
+    const parents = [...roles, ...(underRolesOnly ? [] : employers), ...projects];
+    const clients = some(2, "client");
+    for (const client of clients) for (const parent of parents) {
+      if (roll(2)) join(parent, client, "client_of", 1);
+      else if (nodes.get(parent)!.kind === "project") join(parent, client, "part_of", 1);
+    }
+    const techs = [...some(2, "skill"), ...some(1, "concept"), ...some(1, "methodology")];
+    for (const tech of techs) for (const parent of parents) join(parent, tech, "uses_skill", 1);
+    for (const cert of some(2, "certification")) {
+      for (const tech of techs) join(cert, tech, "evidenced_by", 1);
+      for (const emp of employers) join(emp, cert, "evidenced_by", 1);
+    }
+    for (const result of some(1, "outcome")) for (const parent of parents) join(parent, result, "achieved", 1);
+    for (const kind of ["education", "coursework", "domain", "deployment", "milestone"] as const) {
+      if (roll(6) === 0) {
+        const id = node(kind);
+        for (const tech of techs) join(tech, id, "learned_in", 2);
+      }
+    }
+    db.exec("COMMIT");
+    db.close();
+
+    // Several waiting lines from one line of one source.
+    const lines = doc("waiting", "Marlo Quill used Hemp and Flax there.");
+    const places = [...roles, ...projects].filter((id) => !["gone", "denied", "held"].includes(nodes.get(id)!.fate));
+    if (places.length && roll(2)) {
+      const place = nodes.get(places[roll(places.length)]!)!;
+      for (const name of ["Hemp", "Flax", "Jute"].slice(0, 2 + roll(2))) {
+        const employerName = employers.map((id) => nodes.get(id)!).find((e) => ties.some((t) => t.from === place.id && t.to === e.id));
+        const to = { kind: place.kind, name: place.name, ...(employerName ? { employer: employerName.name } : {}) };
+        record.suggest(dir_, { source: `${lines.link}#line=1`, passage: "Marlo Quill used Hemp and Flax there.", change: { do: "tie", kind: "skill", name, to } });
+        waiting.push({ to: place.id, kind: "skill", name });
+      }
+    }
+    holdMod.holdPaper(dir_, sealed.id);
+
+    const r = home.openTwin(dir_);
+    const pieces: Career["pieces"] = [];
+    try {
+      for (const made of nodes.values()) {
+        pieces.push({ id: made.id, kind: made.kind, page: openedMod.opened(r, made.id), row: owner.listFacts(r, { one: made.id }).items[0] });
+      }
+    } finally {
+      r.close();
+    }
+    const names = [...[...nodes.values()].map((x) => x.name), "Hemp", "Flax", "Jute", "waiting.txt", "open.txt", "against.txt", "sealed.txt", "Seen at work.", "Kept away.", "Not so.", "Marlo Quill used Hemp and Flax there."];
+    yield { n, nodes, ties, waiting, names, pieces };
+  }
+}

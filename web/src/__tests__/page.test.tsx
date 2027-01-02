@@ -300,7 +300,8 @@ describe("Page widened opened mode (rt-79)", () => {
     expect(title.compareDocumentPosition(when) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(when.compareDocumentPosition(sure) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(when.textContent).toContain("2019 to 2024");
-    expect(when.textContent).toContain("14 projects");
+    // The counts stand at the headings below, not in the head.
+    expect(when.textContent).not.toMatch(/projects|clients|roles/);
     expect(sure.textContent).toContain("taken in automatically");
     expect(sure.textContent).toContain("1 held source, not shown");
 
@@ -859,7 +860,7 @@ describe("Page widened opened mode (rt-79)", () => {
     expect(container.querySelectorAll(".pg-inline-src")).toHaveLength(1);
   });
 
-  it("renders empty job with no papers ('No source names a project here' + 'Only your own word') and omits empty margin", () => {
+  it("renders empty job with no papers ('No source names a project here', and your own word at the head) and omits empty margin", () => {
     const emptyJob: Opened = {
       fact: {
         id: 30,
@@ -874,11 +875,12 @@ describe("Page widened opened mode (rt-79)", () => {
       groups: [],
       numbered: [],
       held: 0,
+      head: { sources: 0, heldSources: 0, presence: seen() },
     };
 
-    render(<Page opened={emptyJob} state="ready" />);
+    const { container } = render(<Page opened={emptyJob} state="ready" />);
     expect(screen.getByText(/No source names a project here/)).toBeTruthy();
-    expect(screen.getByText(/Only your own word\./)).toBeTruthy();
+    expect(container.querySelector(".pg-sure")!.textContent).toBe("You said yes · only your own word");
     expect(screen.queryByRole("region", { name: /Where it is written/ })).toBeNull();
   });
 
@@ -985,6 +987,11 @@ describe("Page widened opened mode (rt-79)", () => {
   });
 });
 
+/** Nothing on file for anything, but for what is named. */
+const seen = (more: Partial<NonNullable<Opened["head"]>["presence"]> = {}): NonNullable<Opened["head"]>["presence"] => ({
+  sources: "none", employer: "none", project: "none", client: "none", technology: "none", used: "none", under: "none", start: "none", end: "none", ...more,
+});
+
 describe("Opened page says only what is so (rt-82, review of b983e743)", () => {
   const line = (id: number, name: string, more: Partial<OpenedLine> = {}): OpenedLine => ({
     name,
@@ -1013,7 +1020,7 @@ describe("Opened page says only what is so (rt-82, review of b983e743)", () => {
     expect(container.querySelector(".pg-sure")!.textContent).not.toMatch(/you said yes/i);
   });
 
-  it("says end not on file only of what lasts", () => {
+  it("says nothing of a missing end on a line", () => {
     render(
       <Page
         opened={job([
@@ -1025,11 +1032,11 @@ describe("Opened page says only what is so (rt-82, review of b983e743)", () => {
         canAnswer
       />,
     );
-    expect(textOf("Shuttle")).toContain("Feb 2020, end not on file");
+    expect(textOf("Shuttle")).toContain("from Feb 2020");
     expect(textOf("Won loom prize")).toContain("Jun 2021");
-    expect(textOf("Won loom prize")).not.toContain("end not on file");
+    expect(textOf("Won loom prize")).not.toContain("from");
     expect(textOf("Loom safety")).toContain("May 2012");
-    expect(textOf("Loom safety")).not.toContain("end not on file");
+    for (const name of ["Shuttle", "Won loom prize", "Loom safety"]) expect(textOf(name)).not.toMatch(/not on file|no source|own word/i);
   });
 
   it("puts what is tied only to the employer under its own part", () => {
@@ -1045,8 +1052,8 @@ describe("Opened page says only what is so (rt-82, review of b983e743)", () => {
       />,
     );
     const titles = screen.getAllByRole("heading").map((h) => h.textContent);
-    expect(titles.filter((t) => t === "At Loomworks, role not named")).toHaveLength(1);
-    const part = screen.getByRole("region", { name: "At Loomworks, role not named" });
+    expect(titles.filter((t) => t === "Tied to Loomworks itself")).toHaveLength(1);
+    const part = screen.getByRole("region", { name: "Tied to Loomworks itself" });
     expect(within(part).getByText("Shuttle")).toBeTruthy();
     expect(within(part).getByText("Dye kit")).toBeTruthy();
     expect(within(part).queryByText("Warping")).toBeNull();
@@ -1064,7 +1071,7 @@ describe("Opened page says only what is so (rt-82, review of b983e743)", () => {
         state="ready"
       />,
     );
-    const parts = screen.getAllByRole("region", { name: "At Harbor, role not named" });
+    const parts = screen.getAllByRole("region", { name: "Tied to Harbor itself" });
     expect(parts).toHaveLength(2);
     expect(within(parts[0]!).getByText("At Harbor and Harbor")).toBeTruthy();
     expect(within(parts[0]!).queryByText("Rope")).toBeNull();
@@ -1074,7 +1081,7 @@ describe("Opened page says only what is so (rt-82, review of b983e743)", () => {
   });
 
   it("says the row's number of sources at the head, and links where a thing was used", () => {
-    const head = { sources: 1, heldSources: 0, heldTies: false, alone: false };
+    const head = { sources: 1, heldSources: 0, presence: seen({ sources: "there", under: "there" }) };
     const { container } = render(<Page opened={{ ...job([{ kind: "technologies", lines: [line(21, "Warping")] }]), head }} state="ready" />);
     expect(container.querySelector(".pg-sure")!.textContent).toContain("1 source");
     expect(container.querySelector(".pg-sure")!.textContent).not.toContain("agree");
@@ -1101,7 +1108,7 @@ describe("Opened page says only what is so (rt-82, review of b983e743)", () => {
   });
 
   it("calls nothing your own word that you have not said yes to", () => {
-    const page: Opened = { ...job([], { state: "waits" }), numbered: [], head: { sources: 0, heldSources: 0, heldTies: false, alone: true } };
+    const page: Opened = { ...job([], { state: "waits" }), numbered: [], head: { sources: 0, heldSources: 0, presence: seen() } };
     const { container } = render(<Page opened={page} state="ready" />);
     expect(container.textContent).toContain("No source on file");
     expect(container.textContent).not.toMatch(/only your own word/i);

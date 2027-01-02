@@ -1,0 +1,338 @@
+// @vitest-environment node
+// Every sentence Record says, against a record of the test's own (rt-82). Made-up careers are written into real
+// twins; every kind of page and every kind of row is drawn with the real words; and each sentence that comes out
+// must be in the table below, with what must then be true. A sentence the table does not know fails the test.
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+import { Window } from "happy-dom";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { Page, type Opened } from "../parts/Page.tsx";
+import { formatForWhom, formatTechYears, formatWhere, jobWork, SkillMeta, span, TechList, yearsOf } from "../screens/Record.tsx";
+import type { FactRow } from "../api.ts";
+import { careers, type Career, type Fate, type Kind, type MadeNode, type MadeTie } from "./made-careers.ts";
+
+let dir: string;
+beforeAll(() => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), "sosia-says-"));
+});
+afterAll(() => {
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+// ---- What the record of the test itself says
+
+const TECH = ["skill", "concept", "methodology"];
+const WORK = ["role", "project", "employer", "client"];
+
+interface Near {
+  o: MadeNode;
+  hidden: boolean;
+  tie: MadeTie;
+}
+const dropped = (fate: Fate) => fate === "gone" || fate === "denied";
+
+/** The other ends of every tie that is neither withdrawn nor denied; held ones are marked. */
+function near(career: Career, id: number): Near[] {
+  return career.ties.flatMap((tie) => {
+    if (dropped(tie.fate) || (tie.from !== id && tie.to !== id)) return [];
+    const o = career.nodes.get(tie.from === id ? tie.to : tie.from)!;
+    return dropped(o.fate) ? [] : [{ o, tie, hidden: tie.fate === "held" || o.fate === "held" }];
+  });
+}
+
+/** What another role at this job, or a project of theirs, is seen to be tied to. */
+function colleagues(career: Career, role: number, employer: number): Set<number> {
+  const out = new Set<number>();
+  const seen = (id: number) => near(career, id).filter((x) => !x.hidden);
+  for (const other of seen(employer).filter((x) => x.o.kind === "role" && x.o.id !== role)) {
+    for (const x of seen(other.o.id)) {
+      out.add(x.o.id);
+      if (x.o.kind === "project") for (const y of seen(x.o.id)) out.add(y.o.id);
+    }
+  }
+  return out;
+}
+
+/** What a page may speak of: its own ties, and down from a job (or up to it) through roles and projects. */
+/** `wide`: a colleague's things too. Of what is held nobody can say whose it is, so "not shown" may speak of it. */
+function related(career: Career, root: MadeNode, wide = false): Near[] {
+  const out: Near[] = [];
+  const add = (from: number, hidden: boolean, only?: Kind, through?: number) => {
+    for (const n of near(career, from)) {
+      if (n.o.id === root.id || (only && n.o.kind !== only)) continue;
+      if (root.kind === "role" && from !== root.id && n.o.kind === "role") continue;
+      // What a colleague at the same job has is not this role's.
+      if (!wide && through !== undefined && colleagues(career, root.id, through).has(n.o.id)) continue;
+      out.push({ ...n, hidden: hidden || n.hidden });
+    }
+  };
+  add(root.id, false);
+  const step = (list: Near[], kinds: string[]) => list.filter((n) => kinds.includes(n.o.kind));
+  const direct = [...out];
+  if (root.kind === "employer")
+    for (const n of step(direct, ["role", "project"])) {
+      add(n.o.id, n.hidden);
+      if (n.o.kind === "role") for (const p of step(near(career, n.o.id), ["project"])) add(p.o.id, n.hidden || p.hidden);
+    }
+  if (root.kind === "role")
+    for (const n of step(direct, ["project", "employer"])) {
+      // What the role is tied to itself is its own, whoever else has it; what comes by the job is not a colleague's.
+      const job = n.o.kind === "employer" ? n.o.id : undefined;
+      add(n.o.id, n.hidden, undefined, job);
+      if (job !== undefined) for (const p of step(near(career, job), ["project"])) if (wide || !colleagues(career, root.id, job).has(p.o.id)) add(p.o.id, n.hidden || p.hidden, undefined, job);
+    }
+  if (root.kind === "project") for (const n of step(direct, ["role"])) add(n.o.id, n.hidden, "employer");
+  if (root.kind === "client")
+    for (const n of step(direct, ["project", "role"])) {
+      add(n.o.id, n.hidden, "employer");
+      if (n.o.kind === "project") for (const r of step(near(career, n.o.id), ["role"])) add(r.o.id, n.hidden || r.hidden, "employer");
+    }
+  return out;
+}
+
+interface Ctx {
+  career: Career;
+  node: MadeNode;
+  page: Opened | null;
+  row: FactRow | undefined;
+  /** The number the sentence says. */
+  n: number;
+}
+const of = (c: Ctx, ...kinds: string[]) => related(c.career, c.node).filter((x) => kinds.includes(x.o.kind));
+const noneOnFile = (list: Near[]) => list.length === 0;
+const onlyHeld = (list: Near[]) => list.length > 0 && list.every((x) => x.hidden);
+const notShown = (c: Ctx, ...kinds: string[]) => of(c, ...kinds).every((x) => x.hidden) && related(c.career, c.node, true).some((x) => kinds.includes(x.o.kind) && x.hidden);
+const EVERYTHING = [...WORK, ...TECH, "outcome", "certification", "education", "coursework", "domain", "deployment", "milestone"];
+
+const sealed = (c: Ctx) => c.node.fate === "sealed";
+/** A paper of its own, or of a tie of it: held, or out of sight because the far end is. */
+const heldPaper = (c: Ctx) => sealed(c) || near(c.career, c.node.id).some((x) => x.tie.fate === "sealed" || x.tie.fate === "held" || (x.tie.fate === "paper" && x.o.fate === "held"));
+const openPaper = (c: Ctx) => c.node.fate === "paper" || near(c.career, c.node.id).some((x) => x.tie.fate === "paper" && !x.hidden);
+const confirmed = (c: Ctx) => ["plain", "paper", "sealed"].includes(c.node.fate);
+
+const lines = (page: Opened) => page.groups.flatMap((g) => g.lines.flatMap((l) => [l, ...(l.under ?? []).flatMap((u) => u.lines)]));
+const uses = (c: Ctx) => near(c.career, c.node.id).filter((x) => WORK.includes(x.o.kind));
+const dated = (x: Near) => Boolean(x.o.from || x.o.to);
+
+/** A date of the thing itself that is missing: "none" only with no paper of its own held. */
+const noDate = (held: boolean, ...which: Array<"from" | "to">) => (c: Ctx) => which.every((w) => !c.node[w]) && sealed(c) === held;
+/** A technology's years come from where it was used. */
+const heldUse = (c: Ctx, has: (o: MadeNode) => unknown) => uses(c).some((x) => x.hidden && Boolean(has(x.o)));
+const noUseYears = (held: boolean) => (c: Ctx) => (held ? sealed(c) || heldUse(c, (o) => o.from || o.to) : !heldUse(c, (o) => o.from || o.to));
+const noUseEnd = (held: boolean) => (c: Ctx) =>
+  held ? sealed(c) || heldUse(c, (o) => o.to) : uses(c).some((x) => !x.hidden && Boolean(x.o.from) && (!x.o.to || unsure(c, x.o))) || Boolean(c.node.from && !c.node.to);
+/** A written end of a role at two jobs may be either job's, so it is not taken (datesOf). */
+const unsure = (c: Ctx, node: MadeNode) =>
+  node.to === "going" && node.kind === "role" && c.career.ties.filter((t) => t.from === node.id && t.relation === "role_at" && t.fate !== "gone").length > 1;
+const unsureEnd = (c: Ctx) => unsure(c, c.node);
+
+type Rule = [RegExp, (c: Ctx) => boolean];
+const going = (c: Ctx) => c.node.to === "going" || uses(c).some((x) => !x.hidden && x.o.to === "going");
+const DATE = String.raw`(?:[A-Z][a-z]{2} )?\d{4}`;
+const dateSaid: Rule = [new RegExp(`^(?:some time in |since |from |until |earned |ran out |runs out |expiry )?${DATE}(?: to ${DATE})?(?:, rusty)?$`, "i"), (c) => Boolean(c.node.from || c.node.to) || uses(c).some((x) => !x.hidden && dated(x))];
+
+const HEAD: Record<string, Rule[]> = {
+  "pg-when": [
+    dateSaid,
+    [/^still going$/, going],
+    // A role's employer is the one it is tied to itself.
+    [/^employer not on file$/i, (c) => noneOnFile(near(c.career, c.node.id).filter((x) => x.o.kind === "employer"))],
+    [/^employer is not shown$/i, (c) => onlyHeld(near(c.career, c.node.id).filter((x) => x.o.kind === "employer"))],
+    [/^end not on file$/i, (c) => (TECH.includes(c.node.kind) ? noUseEnd(false)(c) : unsureEnd(c) || noDate(false, "to")(c))],
+    [/^end is not shown$/i, (c) => (TECH.includes(c.node.kind) ? noUseEnd(true)(c) : (unsureEnd(c) && sealed(c)) || noDate(true, "to")(c))],
+    [/^start not on file$/i, (c) => noDate(false, "from")(c) && (!TECH.includes(c.node.kind) || !heldUse(c, (o) => o.from))],
+    [/^start is not shown$/i, (c) => (TECH.includes(c.node.kind) ? !c.node.from && (sealed(c) || heldUse(c, (o) => o.from)) : noDate(true, "from")(c))],
+    [/^years not on file$/i, (c) => (TECH.includes(c.node.kind) ? noUseYears(false)(c) : noDate(false, "from", "to")(c))],
+    [/^years are not shown$/i, (c) => (TECH.includes(c.node.kind) ? noUseYears(true)(c) : noDate(true, "from", "to")(c))],
+    [/^date not on file$/i, noDate(false, "from")],
+    [/^date is not shown$/i, noDate(true, "from")],
+    [/^earned date not on file$/i, noDate(false, "from")],
+    [/^earned date is not shown$/i, noDate(true, "from")],
+    [/^not tied to any work$/i, (c) => noneOnFile(uses(c))],
+    [/^where you used it is not shown$/i, (c) => onlyHeld(uses(c))],
+  ],
+  "pg-sure": [
+    [/^you said yes$/i, confirmed],
+    [/^you said no$/i, (c) => c.node.fate === "denied"],
+    [/^waits for your yes$/i, (c) => c.node.fate === "waits"],
+    [/^you said yes to (\d+)$/i, (c) => c.n === lines(c.page!).filter((l) => l.state === "yes").length],
+    [/^(\d+) waits? for you$/i, (c) => c.n === lines(c.page!).filter((l) => l.state === "waits" && !l.conflict).length],
+    [/^(\d+) held sources?, not shown$/i, (c) => heldPaper(c) && c.n === 1],
+    [/^(?:named by )?(\d+) sources?(?: so far)?$/i, (c) => openPaper(c) && c.n === 1],
+    [/^only your own word$/i, (c) => c.node.fate !== "paper" && !heldPaper(c) && confirmed(c)],
+    [/^no source on file$/i, (c) => c.node.fate !== "paper" && !heldPaper(c)],
+    [/^a source is not shown$/i, heldPaper],
+  ],
+  "pg-none": [
+    [/^No source names a project here, or what you worked with\. That does not mean there was none\.$/, (c) => noneOnFile(of(c, "project", "client", ...TECH))],
+    [/^What was done there is not shown\.$/, (c) => of(c, "project", "client", ...TECH).some((x) => x.hidden)],
+    [/^Nothing else on file\. That does not mean there was none\.$/, (c) => noneOnFile(of(c, ...EVERYTHING).filter((x) => !(c.node.kind === "role" && x.o.kind === "employer")))],
+    [/^What is tied to it is not shown\.$/, (c) => of(c, ...EVERYTHING).some((x) => x.hidden)],
+  ],
+  "pg-held": [[/^(\d+) held pieces?, not shown\.$/, (c) => related(c.career, c.node, true).some((x) => x.hidden)]],
+};
+
+/** What a cell of a row says where it says something is missing; and what else it may say. */
+const cell = (kinds: string[]): Rule[] => [
+  [/^Not on file$/, (c) => noneOnFile(of(c, ...kinds))],
+  [/^Not shown$/, (c) => notShown(c, ...kinds)],
+];
+const yearCells: Rule[] = [dateSaid, [/^still going$/, going], [/^Not on file$/, noDate(false, "from", "to")], [/^Not shown$/, noDate(true, "from", "to")], [/^end not on file$/, (c) => unsureEnd(c) || noDate(false, "to")(c)], [/^end is not shown$/, (c) => (unsureEnd(c) && sealed(c)) || noDate(true, "to")(c)]];
+const ROWS: Record<string, Rule[]> = {
+  "job years": yearCells,
+  "project years": yearCells,
+  "job work": [[/^(\d+) (?:projects?|clients?)$/, (c) => c.n > 0 && c.n <= of(c, "project", "client").filter((x) => !x.hidden).length], ...cell(["project", "client"])],
+  "job tech": [[/^(\d+) technolog(?:y|ies)$/, (c) => c.n <= of(c, ...TECH).filter((x) => !x.hidden).length], [/^N(?: \(\w+\))?(?: \+#)?$/, (c) => of(c, ...TECH).some((x) => !x.hidden)], ...cell(TECH)],
+  "project tech": [[/^(\d+) technolog(?:y|ies)$/, (c) => c.n <= of(c, ...TECH).filter((x) => !x.hidden).length], [/^N(?: \(\w+\))?(?: \+#)?$/, (c) => of(c, ...TECH).some((x) => !x.hidden)], ...cell(TECH)],
+  "for whom": [[/^N$/, (c) => of(c, "client", "employer").some((x) => !x.hidden)], ...cell(["client", "employer"])],
+  "tech where": [[/^N(?:(?: at|,| and) N)*(?: and # more)?$/, (c) => uses(c).some((x) => !x.hidden)], [/^Not on file$/, (c) => noneOnFile(uses(c))], [/^Not shown$/, (c) => onlyHeld(uses(c))]],
+  "tech years": [dateSaid, [/^still going$/, going], [/^Not on file$/, noUseYears(false)], [/^Not shown$/, noUseYears(true)], [/^end not on file$/, noUseEnd(false)], [/^end is not shown$/, noUseEnd(true)]],
+  "tech meta": [
+    [/^Proof: (?:On a profile or in a document|Only mentioned)$/, () => true],
+    [/^Last used: (?:\w{3} )?\d{4}(?:, rusty)?$/, (c) => Boolean(c.node.from || c.node.to) || uses(c).some((x) => !x.hidden && dated(x))],
+    dateSaid,
+    [/^still going$/, going],
+    [/^end not on file$/, noUseEnd(false)],
+  ],
+  when: [
+    dateSaid,
+    [/^still going$/, going],
+    [/^Not on file$/, noDate(false, "from", "to")],
+    [/^Not shown$/, noDate(true, "from", "to")],
+    [/^end not on file$/, noDate(false, "to")],
+    [/^end is not shown$/, noDate(true, "to")],
+    [/^Earned date not on file$/, noDate(false, "from")],
+    [/^Earned date is not shown$/, noDate(true, "from")],
+    [/^expiry not on file$/, noDate(false, "to")],
+    [/^expiry is not shown$/, noDate(true, "to")],
+  ],
+};
+
+/** Blocks of a page that say nothing of their own: names, headings, the lines of the list and of the papers. */
+const PLAIN: Record<string, RegExp> = {
+  "pg-title": /^N$/,
+  "pg-sec-h": /^(?:Certificates|For whom|Projects|Roles|The job|Used there|What came of it|Tied to N itself) ?#?$/,
+  "pg-sub-group": /^(?:(?:Projects|Technologies|For whom|for|result|used|certificate) ?#? ?)+$/,
+  "pg-margin-h": /^Where it is written #$/,
+  "pg-src-head": /^#?N, line #(?:(?: #)? lines? here)?$/,
+  "pg-src-text": /^N$/,
+  "pg-ties": /^(?:A client (?:at|of) (?:your role )?N|Used at # jobs?: N|Used in: (?:your role )?N)(?:(?:,|,? at| and)(?: your role)? N)*$/,
+  "pg-body": /^N(?: ?\([\w ]+\))?(?: At N(?: and N)*)?(?: (?:some time in |from |since |until )?D(?: to D|, still going)?)?(?: ?(?:Yes|that it belongs to this job waits for your yes))?(?: ?#)?$/,
+};
+
+function normal(names: readonly string[], text: string): string {
+  let t = text;
+  for (const name of names) t = t.split(name).join("N");
+  return t.replace(/(?:\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) )?(?<!\d)(?:19|20)\d\d/g, "D").replace(/\d+/g, "#");
+}
+
+/** Which rows of the table were used, and which kinds of page were drawn: a test that saw nothing proves nothing. */
+const used = new Set<string>();
+const drawn = new Set<string>();
+
+function wrongs(window: Window, career: Career, names: readonly string[]): string[] {
+  const out: string[] = [];
+  const held = [...career.nodes.values()].filter((n) => n.fate === "held").map((n) => n.name);
+  for (const piece of career.pieces) {
+    const node = career.nodes.get(piece.id)!;
+    if (piece.page) drawn.add(node.kind);
+    for (const [where, text] of said(window, piece.page, piece.row)) {
+      const label = `${node.kind} ${node.fate} | ${where}: ${text}`;
+      for (const name of held) if (new RegExp(`${name}(?!\\d)`).test(text)) out.push(`names a held piece | ${label}`);
+      if (PLAIN[where]) {
+        if (!PLAIN[where].test(normal(names, text))) out.push(`not in the table | ${label} | ${normal(names, text)}`);
+        continue;
+      }
+      const rules = HEAD[where] ?? ROWS[where];
+      const split = where === "pg-sure" ? " · " : where === "tech meta" ? /\s*·\s*|Years used: |, / : where === "when" ? /[;,] / : where === "pg-none" || where === "pg-held" ? "\n" : where.endsWith("tech") || where === "tech where" || where === "for whom" ? "\n" : ", ";
+      for (let claim of text.split(split)) {
+        claim = claim.trim();
+        if (claim === "" || claim === "rusty") continue;
+        const shaped = where === "tech where" ? normal(names, claim) : where.endsWith("tech") || where === "for whom" ? normal(names, claim).replace(/^N(?:, N)*/, "N").replace(/, # technolog/, ", # technolog") : claim;
+        const parts = where.endsWith("tech") ? shaped.split(/, (?=#)/).map((p) => (/^#/.test(p) ? claim.slice(claim.lastIndexOf(", ") + 2) : p)) : [shaped];
+        for (const part of parts) {
+          const rule = rules?.find(([shape]) => shape.test(part));
+          if (rule) used.add(`${where} ${String(rule[0])}`);
+          if (!rule) out.push(`not in the table | ${label} | ${part}`);
+          else if (!rule[1]({ career, node, page: piece.page, row: piece.row, n: Number(/\d+/.exec(part)?.[0] ?? 0) })) out.push(`untrue: ${part} | ${label}`);
+        }
+      }
+    }
+  }
+  return out;
+}
+
+// Four cases of thirty careers: each takes a few seconds, far from its limit on a busy computer.
+const BATCH = 30;
+
+describe("every sentence of Record, against the record that was written (rt-82)", () => {
+  for (const first of [0, 1, 2, 3].map((i) => i * BATCH)) {
+    it(`says only what is so, on careers ${first} to ${first + BATCH - 1}`, { timeout: 30_000 }, async () => {
+      const window = new Window();
+      const found: string[] = [];
+      for await (const career of careers(dir, first, BATCH)) {
+        const names = [...career.names].sort((a, b) => b.length - a.length);
+        found.push(...wrongs(window, career, names).map((w) => `career ${career.n}: ${w}`));
+      }
+      expect(found).toEqual([]);
+    });
+  }
+
+  it("has drawn every kind of page and said every sentence for what is missing", () => {
+    expect([...drawn].sort()).toEqual(["certification", "client", "concept", "coursework", "deployment", "domain", "education", "employer", "methodology", "milestone", "outcome", "project", "role", "skill"]);
+    const table = [...Object.entries(HEAD), ...Object.entries(ROWS)].flatMap(([where, rules]) => rules.map(([shape]) => `${where} ${String(shape)}`));
+    const missingSaid = table.filter((row) => /not on file|is not shown|are not shown|Not shown|no source|own word|Not on file|not tied/i.test(row));
+    expect(missingSaid.filter((row) => !used.has(row))).toEqual([]);
+  });
+});
+
+export function said(window: Window, page: Opened | null, row: FactRow | undefined): Array<[string, string]> {
+  const out: Array<[string, string]> = [];
+  const document = window.document;
+  const take = (where: string, markup: string) => {
+    document.body.innerHTML = markup;
+    const inline = new Set(["SPAN", "A", "B", "EM", "STRONG", "BUTTON", "SVG", "PATH", "TIME", "ABBR", "SUP", "SMALL", "MARK", "BDI"]);
+    const walk = (el: any) => {
+      let line = "";
+      const flush = () => {
+        const t = line.replace(/\s+/g, " ").trim();
+        if (t) out.push([where === "page" ? (el.getAttribute?.("class") ?? el.tagName).split(" ")[0] : where, t]);
+        line = "";
+      };
+      for (const node of el.childNodes) {
+        if (node.nodeType === 3) line += node.textContent;
+        else if (node.nodeType === 1) {
+          if (inline.has(node.tagName.toUpperCase()) && !node.querySelector("p,div,ul,li")) line += node.textContent;
+          else {
+            flush();
+            walk(node);
+          }
+        }
+      }
+      flush();
+    };
+    walk(document.body);
+  };
+  if (page) take("page", renderToStaticMarkup(<Page opened={page} state="ready" />));
+  if (row) {
+    const cell = (where: string, node: React.ReactNode) => take(where, renderToStaticMarkup(<div>{node}</div>));
+    if (row.kind === "role" || row.kind === "employer") {
+      cell("job years", yearsOf(row));
+      cell("job work", jobWork(row));
+      cell("job tech", <TechList fact={row} />);
+    } else if (row.kind === "project") {
+      cell("for whom", formatForWhom(row));
+      cell("project years", yearsOf(row));
+      cell("project tech", <TechList fact={row} />);
+    } else if (row.kind === "skill" || row.kind === "concept" || row.kind === "methodology") {
+      cell("tech years", formatTechYears(row));
+      cell("tech where", formatWhere(row));
+      cell("tech meta", <SkillMeta fact={row} />);
+    } else cell("when", span(row));
+  }
+  return out;
+}

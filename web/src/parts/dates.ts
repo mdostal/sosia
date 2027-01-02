@@ -18,13 +18,14 @@ export function expiryWords(to: string, now = new Date().toISOString()): string 
 }
 
 /** The spans of a technology's use, as they are, never joined over a gap. */
-export const spansSaid = (spans: ReadonlyArray<{ from: string; to: string | null }>): string[] => spans.map((s) => formatDates(s.from, s.to) ?? "Not on file");
+export const spansSaid = (spans: ReadonlyArray<{ from: string; to: string | null }>, ending?: string | null): string[] => spans.map((s) => formatDates(s.from, s.to, true, ending) ?? formatShortDate(s.from));
 
 /**
  * From one date to another. `to` is "going" only where a source says so. Null when neither is on file.
- * `lasts`: a job, a role, a project or a client has an end to miss; a result or a certificate has only its date.
+ * `lasts`: a job, a role, a project or a client has an end; a result or a certificate has only its date.
+ * `ending`: what is said of an end that is not there (parts/missing.ts). Without it, nothing is.
  */
-export function formatDates(from: string | null, to: string | null, lasts = true): string | null {
+export function formatDates(from: string | null, to: string | null, lasts = true, ending?: string | null): string | null {
   if (from && to === "going") return `${formatShortDate(from)}, still going`;
   if (from && to) {
     const f = formatShortDate(from);
@@ -32,7 +33,8 @@ export function formatDates(from: string | null, to: string | null, lasts = true
     if (f === t) return from.length === 4 ? `some time in ${f}` : f;
     return `${f} to ${t}`;
   }
-  if (from) return lasts ? `${formatShortDate(from)}, end not on file` : formatShortDate(from);
+  if (from && !lasts) return formatShortDate(from);
+  if (from) return ending ? `${formatShortDate(from)}, ${ending}` : `from ${formatShortDate(from)}`;
   if (!to) return null;
   return to === "going" ? "still going" : `until ${formatShortDate(to)}`;
 }

@@ -1,26 +1,13 @@
-// Every sentence the head of an opened page makes, and the lines that stand in for an empty one
-// (rt-82). Pure: no DOM here, so the generated careers test can ask the same code (src/__tests__/role-work.test.ts).
-//
-// What is said, and when it is true:
-// - "N sources agree", "1 source", "one source so far": N is opened.head.sources, the number on the fact's row.
-// - "only your own word": you said yes, no source names it and none of its sources is held.
-// - "no source on file": you have not said yes, no source names it and none of its sources is held.
-// - "N held sources, not shown" (head): sources of this fact itself that are held.
-// - "employer not on file": a role with no visible employer. "freelance" only with the `freelance` mark.
-// - "N roles, M projects, K clients" (a job): distinct lines of that kind on the page.
-// - "you said yes to N", "N wait for your yes", "N with one source so far": distinct lines on a job's page.
-// - "Used at N jobs: …": every place is an employer. "Used in: …": some place is a project, role or client.
-// - "not tied to any work": no role, project, client or employer uses it, and no tie of it is held.
-// - "where you used it is not shown": no place can be shown and a tie of it is held.
-// - "A client of P at E", "A client at E", "A client of your role R": the tie on file, each name a link.
-// - "No source names a project here, …": a job with no project, technology or client line and nothing held.
-// - "Nothing else on file. …": no tie, shown or held, and no held source.
-// - "Only your own word. No paper on file for this.": you said yes, no source names it, none on the page, nothing held.
+// What the head of an opened page says, and the line that stands in for an empty one (rt-82). Pure: no DOM here, so
+// the generated careers test can ask the same code (web/src/__tests__/record-says.test.tsx). It says little: dates, how
+// sure, where a thing was used, and the number that names it. What is listed below it is not said again. Whatever is
+// said to be missing comes from missing.ts.
 import type { PieceState, Question } from "../api.ts";
 import type { CareerNodeKind, GroupKind, Opened, OpenedGroup, OpenedLine } from "./Page.tsx";
 import { CARD_WORDS } from "./card-words.ts";
-import { spansSaid } from "./dates.ts";
-import { explainWords, type Differ, type Explained, type Part, type Piece, type PieceKind } from "./explain-words.ts";
+import { expiryWords, formatShortDate, spansSaid } from "./dates.ts";
+import { dates, explainWords, type Differ, type Explained, type Part, type Piece, type PieceKind } from "./explain-words.ts";
+import { either, missing } from "./missing.ts";
 import type { SureState } from "./states.ts";
 
 const MONTH_PREFIXES = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
@@ -295,28 +282,15 @@ function openedToPiece(opened: Opened): Piece {
   const normTo = fact.to ? normalizeDateToken(fact.to, true) : null;
   const differ = questionToDiffer(fact.conflict, { kind, from: normFrom, to: normTo });
   const held = (opened.head ? opened.head.heldSources : opened.held) || undefined;
-  const itself = true;
-
-  /** Distinct lines of one kind anywhere on the page, under a project too. */
-  const distinct = (want: GroupKind) =>
-    new Set(groups.flatMap((g) => [...(g.kind === want ? g.lines : []), ...g.lines.flatMap((l) => l.under?.filter((u) => u.kind === want).flatMap((u) => u.lines) ?? [])]).map((l) => l.link)).size || undefined;
+  const quiet = true;
 
   if (kind === "job") {
-    // A piece listed twice (under two projects) is counted once.
+    // Every row the page lists, one under a project too: the head counts these and nothing else.
     const lineParts: Part[] = [];
-    const links: string[] = [];
     for (const g of groups) {
       for (const line of g.lines) {
         lineParts.push(openedLineToPart(line, g.kind));
-        links.push(line.link);
-        if (line.under) {
-          for (const sub of line.under) {
-            for (const subLine of sub.lines) {
-              lineParts.push(openedLineToPart(subLine, sub.kind));
-              links.push(subLine.link);
-            }
-          }
-        }
+        for (const sub of line.under ?? []) for (const subLine of sub.lines) lineParts.push(openedLineToPart(subLine, sub.kind));
       }
     }
     return {
@@ -327,12 +301,9 @@ function openedToPiece(opened: Opened): Piece {
       state,
       differ,
       sources: own,
-      itself,
+      quiet,
       held,
-      roles: distinct("roles"),
-      projects: distinct("projects"),
-      clients: distinct("clients"),
-      lines: [...new Map(lineParts.map((part, i) => [links[i], part])).values()],
+      lines: lineParts,
     };
   }
 
@@ -355,7 +326,7 @@ function openedToPiece(opened: Opened): Piece {
         state,
         differ,
         sources: own,
-      itself,
+      quiet,
         held,
         uses,
         talks: talks || undefined,
@@ -371,7 +342,7 @@ function openedToPiece(opened: Opened): Piece {
       state,
       differ,
       sources: own,
-      itself,
+      quiet,
       held,
       talks: talks || undefined,
     };
@@ -387,7 +358,7 @@ function openedToPiece(opened: Opened): Piece {
       state,
       differ,
       sources: own,
-      itself,
+      quiet,
       held,
     };
   }
@@ -402,7 +373,7 @@ function openedToPiece(opened: Opened): Piece {
       state,
       differ,
       sources: own,
-      itself,
+      quiet,
       held,
     };
   }
@@ -418,7 +389,7 @@ function openedToPiece(opened: Opened): Piece {
       state,
       differ,
       sources: own,
-      itself,
+      quiet,
       held,
     };
   }
@@ -433,14 +404,13 @@ function openedToPiece(opened: Opened): Piece {
       state,
       differ,
       sources: own,
-      itself,
+      quiet,
       held,
     };
   }
 
   return {
     kind,
-    tied: opened.head ? !opened.head.alone : undefined,
     name: fact.name,
     from: normFrom,
     to: normTo,
@@ -451,14 +421,14 @@ function openedToPiece(opened: Opened): Piece {
     state,
     differ,
     sources: own,
-      itself,
+      quiet,
     held,
   };
 }
 
+/** One sentence of a tie: words, and the names in it that are links. */
 export interface TieWords {
-  before: string;
-  links: Array<{ name: string; link: string }>;
+  words: Array<string | { name: string; link: string }>;
 }
 
 export interface Head {
@@ -470,57 +440,111 @@ export interface Head {
   name: string;
 }
 
-const linked = (facts: ReadonlyArray<{ id: number; name: string }>) => facts.map((f) => ({ name: f.name, link: `sosia:fact/${f.id}` }));
+type Named = { id: number; kind: string; name: string; at?: Named[] };
+
+/** A place as words with links: a role at several employers is named with all of them. */
+function placed(facts: readonly Named[], own: boolean): TieWords["words"] {
+  return facts.flatMap((fact, i) => {
+    const to = (f: Named) => ({ name: f.name, link: `sosia:fact/${f.id}` });
+    const before = i ? [", "] : [];
+    if (fact.kind !== "role") return [...before, to(fact)];
+    const at = (fact.at ?? []).flatMap((a, j) => [j ? " and " : ", at ", to(a)]);
+    return [...before, ...(own ? ["your role "] : []), to(fact), ...at];
+  });
+}
 
 function tieWordsOf(opened: Opened): TieWords[] {
   const { usedAt, clientOf } = opened.head ?? {};
   if (usedAt?.length) {
     const jobs = usedAt.every((place) => place.kind === "employer");
-    return [{ before: jobs ? `Used at ${usedAt.length} ${usedAt.length === 1 ? "job" : "jobs"}:` : "Used in:", links: linked(usedAt) }];
+    const before = jobs ? `Used at ${usedAt.length} ${usedAt.length === 1 ? "job" : "jobs"}: ` : "Used in: ";
+    return [{ words: [before, ...placed(usedAt, true)] }];
   }
   return (clientOf ?? []).map((tie) => {
-    if (!tie.project) return { before: tie.at.every((a) => a.kind === "employer") ? "A client at" : "A client of your role", links: linked(tie.at) };
-    return { before: "A client of", links: linked([tie.project, ...tie.at]) };
+    const role = tie.at.some((a) => a.kind === "role");
+    if (!tie.project) return { words: ["A client ", role ? "of " : "at ", ...placed(tie.at, true)] };
+    return { words: ["A client of ", { name: tie.project.name, link: `sosia:fact/${tie.project.id}` }, ...(tie.at.length ? [role ? ", " : " at ", ...placed(tie.at, true)] : [])] };
   });
+}
+
+const upper = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+/** The first line of the head: the dates, as they are on file, and what is said of those that are not. */
+function whenWords(opened: Opened, piece: Piece, tied: boolean): string {
+  const seen = opened.head?.presence;
+  const month = (date: string) => formatShortDate(date);
+  let said: Array<string | null | undefined | false>;
+  const uses = piece.kind === "technology" || piece.kind === "skill";
+  const spans = uses ? spansSaid(opened.head?.useSpans ?? [], missing(seen && (seen.used === "not_shown" ? "not_shown" : "none"), "end")) : [];
+  // With no dated use, a date of its own is said as any other: the list's cell says it too.
+  if (uses && (spans.length || !(opened.fact.from || opened.fact.to))) {
+    said = spans.length ? spans : tied ? [missing(either(seen?.start, seen?.end), "years")] : [missing(seen?.used, "used") ?? missing(either(seen?.start, seen?.end), "years")];
+  } else if (piece.kind === "certificate") {
+    said = [
+      piece.at ? `earned ${month(piece.at)}` : missing(seen?.start, opened.fact.to ? "earned" : "date"),
+      opened.fact.to && opened.fact.to !== "going" && expiryWords(opened.fact.to),
+      piece.who && `from ${piece.who}`,
+    ];
+  } else if (piece.kind === "school" || piece.kind === "result") {
+    said = [piece.at ? month(piece.at) : missing(seen?.start, "date")];
+  } else {
+    const disputed = piece.differ && (piece.differ.what === "from" || piece.differ.what === "to");
+    const from = (uses ? opened.fact.from : piece.from) ?? (piece.differ?.what === "from" ? piece.differ.values[0]?.value : null);
+    const to = (uses ? opened.fact.to : piece.to) ?? (piece.differ?.what === "to" ? piece.differ.values[0]?.value : null);
+    if (from && (to || disputed && piece.differ?.what === "to")) said = dates(piece);
+    else if (from) said = [`from ${month(from)}`, missing(seen?.end, "end")];
+    else if (to) said = [to === "going" ? "still going" : `until ${month(to)}`, missing(seen?.start, "start")];
+    else said = [missing(either(seen?.start, seen?.end), "years")];
+  }
+  return upper(said.filter(Boolean).join(", "));
+}
+
+/** The third line: how sure, and how many sources name this thing itself. */
+function sureWords(opened: Opened, piece: Piece, canAnswer: boolean): Explained["parts"] {
+  const seen = opened.head?.presence;
+  const words = (p: Piece) => explainWords(p, { on: "page", canAnswer }).parts;
+  const none = (yes: boolean): Explained["parts"] => {
+    // A held source of its own is counted already.
+    if (piece.sources || (seen?.sources === "not_shown" && piece.held)) return [];
+    const text = missing(seen?.sources, yes ? "ownWord" : "source");
+    return text ? [{ text }] : [];
+  };
+  // A job's own sources, then the states of the rows under it.
+  let parts = words(piece);
+  if (piece.kind === "job") {
+    const sources = piece.sources ?? 0;
+    const named = sources ? [{ text: `named by ${sources} ${sources === 1 ? "source" : "sources"}` }] : none(piece.state === "yes");
+    return parts.length ? [...named, ...parts] : [...words({ ...piece, kind: "project" }), ...none(piece.state === "yes")];
+  }
+  const said = none(parts.some((part) => part.state === "yes"));
+  return parts[0]?.state === "yes" ? [parts[0], ...said, ...parts.slice(1)] : [...said, ...parts];
 }
 
 export function headOf(opened: Opened, canAnswer: boolean): Head {
   const piece = openedToPiece(opened);
-  const ex = explainWords(piece, { on: "page", canAnswer });
+  const name = explainWords(piece, { on: "page", canAnswer }).name;
   const ties = tieWordsOf(opened);
-  let when = ex.when;
-  if (opened.head && piece.kind === "technology") {
-    const years = spansSaid(opened.head.useSpans ?? []).join(", ");
-    const untied = opened.head.heldTies ? "Where you used it is not shown" : "Not tied to any work";
-    when = years || (ties.length ? "Years not on file" : untied);
-  }
-  let parts = ex.parts;
-  if (piece.kind === "job") {
-    // The job's own sources, then what stands under it.
-    const itself = explainWords({ ...piece, kind: "project" }, { on: "page", canAnswer }).parts;
-    const sources = piece.sources ?? 0;
-    const own: Explained["parts"] = sources ? [{ text: `named by ${sources} ${sources === 1 ? "source" : "sources"}` }] : [];
-    parts = parts.length ? [...own, ...parts] : itself;
-  }
+  let parts = sureWords(opened, piece, canAnswer);
   const { fact } = opened;
   const onTop = fact.conflict && fact.state !== "yes" && fact.state !== "held" && fact.state !== "denied" ? fact.conflict : undefined;
   if (onTop && !piece.differ) {
     const detail = conflictHeadDetail(onTop);
     parts = parts[0]?.state === "conflict" ? [parts[0], { text: detail }, ...parts.slice(2)] : [{ text: "which one?", state: "conflict", heard: "which one?" }, { text: detail }, ...parts];
   }
-  return { piece, name: ex.name, when, parts, ties };
+  let when = whenWords(opened, piece, ties.length > 0);
+  // A role's employers stand in the list below; only that there is none to list is said here.
+  const employer = fact.kind === "role" && !opened.groups.some((g) => g.kind === "employers" && g.lines.length) ? missing(opened.head?.presence.employer, "employer") : null;
+  if (employer) when = upper([when, employer].filter(Boolean).join(", "));
+  return { piece, name, when, parts, ties };
 }
 
-/** The sentence under an opened page that has little or nothing on it, or null. */
-export function emptyWords(opened: Opened, hasConflict: boolean): { none: string | null; ownWord: string | null } {
-  const { fact, groups, head, numbered, held } = opened;
-  const has = (...kinds: GroupKind[]) => groups.some((g) => kinds.includes(g.kind) && g.lines.length > 0);
-  let none: string | null = null;
-  if (fact.kind === "employer") {
-    if (!has("projects", "technologies", "clients") && !held) none = CARD_WORDS.noProjectNamed;
-  } else if (!groups.some((g) => g.lines.length > 0) && !hasConflict && !held && (!head || (head.alone && !head.heldSources))) {
-    none = CARD_WORDS.nothingElseOnFile;
+/** The sentence under an opened page that has nothing on it, or null. */
+export function emptyWords(opened: Opened, hasConflict: boolean): string | null {
+  const seen = opened.head?.presence;
+  const lines = (...kinds: GroupKind[]) => opened.groups.some((g) => (!kinds.length || kinds.includes(g.kind)) && g.lines.length > 0);
+  if (opened.fact.kind === "employer") {
+    return lines("projects", "technologies", "clients") ? null : missing(either(seen?.project, seen?.technology, seen?.client), "jobEmpty");
   }
-  const onlyMine = numbered.length === 0 && !held && (!head || (fact.state === "yes" && !head.sources && !head.heldSources));
-  return { none, ownWord: onlyMine ? CARD_WORDS.onlyYourOwnWordSentence : null };
+  if (lines() || hasConflict || tieWordsOf(opened).length) return null;
+  return missing(seen?.under, "nothingElse");
 }

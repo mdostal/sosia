@@ -61,6 +61,7 @@ export const fact = (id: number, name: string, extra: Record<string, unknown> = 
     lastPracticedAt: null,
     evidence: 1,
     held: 0,
+    presence: { sources: "there", employer: "none", project: "none", client: "none", technology: "none", used: "none", under: "none", start: "none", end: "none" },
     sources: (extra.sources as number | undefined) ?? 1,
     state,
     takenIn: (extra.takenIn as boolean | undefined) ?? state === "taken_in",

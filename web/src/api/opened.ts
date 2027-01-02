@@ -47,6 +47,14 @@ export interface OpenedGroup {
   lines: OpenedLine[];
 }
 
+/** A fact a sentence of the head names and links to; a role at several employers comes with them. */
+export interface OpenedPlace {
+  id: number;
+  kind: string;
+  name: string;
+  at?: OpenedPlace[];
+}
+
 export interface Opened {
   fact: {
     id: number;
@@ -66,11 +74,10 @@ export interface Opened {
   head?: {
     sources: number;
     heldSources: number;
+    presence: Record<"sources" | "employer" | "project" | "client" | "technology" | "used" | "under" | "start" | "end", "there" | "not_shown" | "none">;
     useSpans?: Array<{ from: string; to: string | null }>;
-    usedAt?: Array<{ id: number; kind: string; name: string }>;
-    clientOf?: Array<{ project?: { id: number; kind: string; name: string }; at: Array<{ id: number; kind: string; name: string }> }>;
-    heldTies: boolean;
-    alone: boolean;
+    usedAt?: OpenedPlace[];
+    clientOf?: Array<{ project?: OpenedPlace; at: OpenedPlace[] }>;
   };
 }
 

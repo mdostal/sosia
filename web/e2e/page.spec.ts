@@ -350,7 +350,7 @@ test("every required state & piece kind: few, nothing under it, owner-only, wait
   await show({ open: "sosia:fact/4" });
   await expect(page.getByRole("heading", { level: 2, name: "Alder Studio" })).toBeVisible();
   await expect(page.getByText(/No source names a project here/)).toBeVisible();
-  await expect(page.getByText(/Only your own word\./)).toBeVisible();
+  await expect(page.locator(".pg-sure")).toHaveText(/only your own word/i);
   await expect(page.locator(".pg-margin")).toHaveCount(0);
 
   // 4. Waiting

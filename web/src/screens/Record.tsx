@@ -8,6 +8,7 @@ import { getOpened, type Opened } from "../api/opened.ts";
 import { getStatus, whyNotOpen } from "../parts/cannot-open.ts";
 import { expiryWords, formatDates, formatShortDate, spansSaid } from "../parts/dates.ts";
 import { Mark, MarkKey, Shape, SureMark, YourYes } from "../parts/Marks.tsx";
+import { either, missing } from "../parts/missing.ts";
 import { Page, type PageLoadState } from "../parts/Page.tsx";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
 import { State } from "../parts/State.tsx";
@@ -86,30 +87,33 @@ function formatOnly(filters: OnlyFilter[]): string | null {
   return ordered.length ? ordered.join(",") : null;
 }
 
-const spanWords = (from: string | null | undefined, to: string | null | undefined, lasts = true): string =>
-  formatDates(from ?? null, to ?? null, lasts) ?? "Not on file";
+export const spanWords = (fact: FactRow, from: string | null | undefined, to: string | null | undefined, lasts = true): string =>
+  formatDates(from ?? null, to ?? null, lasts, missing(fact.presence?.end, "end")) ?? missing(either(fact.presence?.start, fact.presence?.end), "cell") ?? "";
 
 /** A job's or a project's years: `to` is "going" when the source says it is. */
-const yearsOf = (fact: FactRow): string =>
-  spanWords(fact.from ?? fact.validFrom, fact.to ?? (fact.end === "ongoing" ? "going" : fact.validTo));
+export const yearsOf = (fact: FactRow): string =>
+  spanWords(fact, fact.from ?? fact.validFrom, fact.to ?? (fact.end === "ongoing" ? "going" : fact.validTo));
+
+/** What is said of a span of use with no end: held work may say it. */
+const useEnding = (fact: FactRow): string | null => missing(fact.presence && (fact.presence.used === "not_shown" ? "not_shown" : "none"), "end");
 
 /** The spans of use as they are. More than three: the first, the last and how many more; the page has them all. */
-function formatTechYears(fact: FactRow): string {
+export function formatTechYears(fact: FactRow): string {
   if (!fact.useSpans || fact.useSpans.length === 0) return yearsOf(fact);
-  const said = spansSaid(fact.useSpans);
+  const said = spansSaid(fact.useSpans, useEnding(fact));
   return said.length > 3 ? `${said[0]}, ${said.at(-1)} and ${said.length - 2} more` : said.join(", ");
 }
 
 const counted = (n: number, one: string, many = `${one}s`): string => `${n.toLocaleString("en")} ${n === 1 ? one : many}`;
 
 /** What stands under "Projects" on a job: its projects, or its clients where no project is on file. */
-const jobWork = (fact: FactRow): string =>
-  fact.projects ? counted(fact.projects, "project") : fact.clients ? counted(fact.clients, "client") : "Not on file";
+export const jobWork = (fact: FactRow): string =>
+  fact.projects ? counted(fact.projects, "project") : fact.clients ? counted(fact.clients, "client") : (missing(either(fact.presence?.project, fact.presence?.client), "cell") ?? "");
 
 /** The first names and how many more, with the whole number said to a screen reader. */
-function TechList({ fact }: { fact: FactRow }) {
+export function TechList({ fact }: { fact: FactRow }) {
   const list = fact.technologyList;
-  if (!list || list.names.length === 0) return <>Not on file</>;
+  if (!list || list.names.length === 0) return <>{missing(fact.presence?.technology, "cell")}</>;
   return (
     <>
       {list.names.map((name, i) => (
@@ -125,15 +129,16 @@ function TechList({ fact }: { fact: FactRow }) {
   );
 }
 
-function formatWhere(where: FactRow["where"]): string {
-  if (!where || where.names.length === 0) return "Not on file";
+export function formatWhere(fact: FactRow): string {
+  const where = fact.where;
+  if (!where || where.names.length === 0) return missing(fact.presence?.used, "cell") ?? "";
   const head = where.names.join(", ");
   return where.more > 0 ? `${head} and ${where.more} more` : head;
 }
 
-function formatForWhom(forWhom: FactRow["forWhom"], employers: string[]): string {
-  const list = forWhom ?? employers;
-  return list.length > 0 ? list.join(", ") : "Not on file";
+export function formatForWhom(fact: FactRow): string {
+  const list = fact.forWhom ?? fact.employers;
+  return list.length > 0 ? list.join(", ") : (missing(either(fact.presence?.client, fact.presence?.employer), "cell") ?? "");
 }
 
 function jobPrimary(fact: FactRow): { main: string; sub: string | null } {
@@ -188,23 +193,26 @@ function YourYesCell({ fact }: { fact: FactRow }) {
   );
 }
 
+export /** Only where it is on file: the years of use beside it say the rest. */
 const lastUsed = (fact: FactRow): string => {
-  if (fact.fresh.score === null) return "Not on file";
+  if (fact.fresh.score === null) return "";
   const when = fact.lastPracticedAt ?? fact.validTo ?? "";
   return `${formatShortDate(when)}${fact.fresh.rusty ? ", rusty" : ""}`;
 };
 
-const certLine = (c: NonNullable<FactRow["certificates"]>[number]): string =>
-  `${c.name} · Giver: ${c.issuer ?? "Not on file"} · Earned ${c.validFrom ? formatShortDate(c.validFrom) : "date not on file"} · ${c.validTo ? expiryWords(c.validTo).replace(/^(ran|runs) out /, "$1 out in ") : "Expiry not on file"}`;
+export const certLine = (c: NonNullable<FactRow["certificates"]>[number]): string =>
+  `${c.name} · Giver: ${c.issuer ?? missing("none", "cell")} · ${c.validFrom ? `Earned ${formatShortDate(c.validFrom)}` : upper(missing("none", "earned")!)} · ${c.validTo ? expiryWords(c.validTo).replace(/^(ran|runs) out /, "$1 out in ") : upper(missing("none", "expiry")!)}`;
 
 /** Skill metadata kept on the opened page once Level, Proof and Last used leave the Technologies table (rt-82). */
-function SkillMeta({ fact }: { fact: FactRow }) {
+export function SkillMeta({ fact }: { fact: FactRow }) {
   return (
     <div className="rec-skill-meta">
-      <span>
-        Level: {fact.level ? upper(fact.level) : "Not set"}
-      </span>
-      {" · "}
+      {fact.level && (
+        <>
+          <span>Level: {upper(fact.level)}</span>
+          {" · "}
+        </>
+      )}
       <span>
         Proof: {PROOF_WORDS[fact.proof] ?? upper(fact.proofMeans)}
         {fact.answer === "disputed" && (
@@ -214,9 +222,13 @@ function SkillMeta({ fact }: { fact: FactRow }) {
           </>
         )}
       </span>
-      {" · "}
-      <span>Last used: {lastUsed(fact)}</span>
-      {fact.useSpans && fact.useSpans.length > 0 && <p>Years used: {spansSaid(fact.useSpans).join(", ")}</p>}
+      {lastUsed(fact) && (
+        <>
+          {" · "}
+          <span>Last used: {lastUsed(fact)}</span>
+        </>
+      )}
+      {fact.useSpans && fact.useSpans.length > 0 && <p>Years used: {spansSaid(fact.useSpans, useEnding(fact)).join(", ")}</p>}
       {fact.certificates && fact.certificates.length > 0 && (
         <ul className="rec-skill-certs">
           {fact.certificates.map((c) => (
@@ -781,8 +793,8 @@ function NotYet({
 function EmptyTab({ noun, mirror }: { noun: string; mirror: boolean }) {
   return (
     <section className="rec-state" aria-label={`No ${noun}`}>
-      <h2>No {noun} on file yet</h2>
-      <p>No {noun} on file yet. That does not mean there were none.</p>
+      <h2>No {noun} to show</h2>
+      <p>No {noun} to show here. That does not mean there were none.</p>
       {!mirror && (
         <div className="rec-acts">
           <a className="btn mo-press" href="#/add">
@@ -1049,7 +1061,7 @@ function CareerTab({
               <span className="rec-row-name">{main}</span>
               {sub && <span className="rec-row-sub">{sub}</span>}
               <span className="rec-fold">
-                {techCount ? counted(techCount, "technology", "technologies") : "Technologies not on file"}
+                {techCount ? counted(techCount, "technology", "technologies") : missing(fact.presence?.technology, "technologies")}
               </span>
             </button>
           </th>
@@ -1062,7 +1074,7 @@ function CareerTab({
       );
     }
     if (tab === "projects") {
-      const whom = formatForWhom(fact.forWhom, fact.employers);
+      const whom = formatForWhom(fact);
       const years = yearsOf(fact);
       const techCount = fact.technologies ?? 0;
       return (
@@ -1077,7 +1089,7 @@ function CareerTab({
             >
               <span className="rec-row-name">{fact.name}</span>
               <span className="rec-fold">
-                {techCount ? counted(techCount, "technology", "technologies") : "Technologies not on file"}
+                {techCount ? counted(techCount, "technology", "technologies") : missing(fact.presence?.technology, "technologies")}
               </span>
             </button>
           </th>
@@ -1103,7 +1115,7 @@ function CareerTab({
           </button>
         </th>
         <td data-label="Years used">{formatTechYears(fact)}</td>
-        <td data-label="Where">{formatWhere(fact.where)}</td>
+        <td data-label="Where">{formatWhere(fact)}</td>
         <td className="num" data-label="Sources">{fact.sources ?? 0}</td>
         <td data-label="Your yes"><YourYesCell fact={fact} /></td>
       </>
@@ -1152,7 +1164,7 @@ function CareerTab({
             <>
               <div>
                 <dt>For whom</dt>
-                <dd>{formatForWhom(fact.forWhom, fact.employers)}</dd>
+                <dd>{formatForWhom(fact)}</dd>
               </div>
               <div>
                 <dt>Years</dt>
@@ -1176,7 +1188,7 @@ function CareerTab({
               </div>
               <div>
                 <dt>Where</dt>
-                <dd>{formatWhere(fact.where)}</dd>
+                <dd>{formatWhere(fact)}</dd>
               </div>
               <div>
                 <dt>Sources</dt>
@@ -1235,7 +1247,7 @@ function CareerTab({
                           tab === "jobs"
                             ? [sub, yearsOf(fact)].filter(Boolean).join(" · ")
                             : tab === "projects"
-                              ? [formatForWhom(fact.forWhom, fact.employers), yearsOf(fact)].join(" · ")
+                              ? [formatForWhom(fact), yearsOf(fact)].join(" · ")
                               : formatTechYears(fact);
                         return (
                           <li key={fact.link} className="rec-list-item">
@@ -1329,10 +1341,13 @@ function CareerTab({
   );
 }
 
-const span = (fact: FactRow): string =>
+export const span = (fact: FactRow): string =>
   fact.kind === "certification"
-    ? `Earned ${fact.validFrom ? formatShortDate(fact.validFrom) : "date not on file"}; expiry ${fact.validTo ? formatShortDate(fact.validTo) : "not on file"}`
-    : spanWords(fact.validFrom, fact.end === "ongoing" ? "going" : fact.validTo, LASTING.has(fact.kind));
+    ? [
+        fact.validFrom ? `Earned ${formatShortDate(fact.validFrom)}` : upper(missing(fact.presence?.start, "earned") ?? ""),
+        fact.validTo ? `expiry ${formatShortDate(fact.validTo)}` : missing(fact.presence?.end, "expiry"),
+      ].filter(Boolean).join("; ")
+    : spanWords(fact, fact.validFrom, fact.end === "ongoing" ? "going" : fact.validTo, LASTING.has(fact.kind));
 
 function Facts({
   kind,
@@ -1385,8 +1400,8 @@ function Facts({
                       {showKind && <td data-label="Kind">{kindWords(fact.kind)}</td>}
                       {kind === "certification" && (
                         <>
-                          <td data-label="Giver">{fact.certificate?.issuer ?? "Not on file"}</td>
-                          <td data-label="Number">{fact.certificate?.credentialId ?? "Not on file"}</td>
+                          <td data-label="Giver">{fact.certificate?.issuer ?? missing("none", "cell")}</td>
+                          <td data-label="Number">{fact.certificate?.credentialId ?? missing("none", "cell")}</td>
                         </>
                       )}
                       <td data-label="When">{span(fact)}</td>

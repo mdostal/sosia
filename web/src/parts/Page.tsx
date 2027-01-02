@@ -104,6 +104,14 @@ export interface OpenedFact {
   conflict?: Question;
 }
 
+/** A fact a sentence of the head names and links to; a role at several employers comes with them. */
+export interface OpenedPlace {
+  id: number;
+  kind: string;
+  name: string;
+  at?: OpenedPlace[];
+}
+
 export interface Opened {
   fact: OpenedFact;
   groups: OpenedGroup[];
@@ -113,11 +121,10 @@ export interface Opened {
   head?: {
     sources: number;
     heldSources: number;
+    presence: Record<"sources" | "employer" | "project" | "client" | "technology" | "used" | "under" | "start" | "end", "there" | "not_shown" | "none">;
     useSpans?: Array<{ from: string; to: string | null }>;
-    usedAt?: Array<{ id: number; kind: string; name: string }>;
-    clientOf?: Array<{ project?: { id: number; kind: string; name: string }; at: Array<{ id: number; kind: string; name: string }> }>;
-    heldTies: boolean;
-    alone: boolean;
+    usedAt?: OpenedPlace[];
+    clientOf?: Array<{ project?: OpenedPlace; at: OpenedPlace[] }>;
   };
 }
 
@@ -252,7 +259,7 @@ function groupHeading(factKind: CareerNodeKind, groupKind: GroupKind): string {
     case "technologies":
       if (factKind === "project") return "What you used";
       if (factKind === "certification") return "What it shows that you know";
-      return "Used there, project not named";
+      return "Used there";
     case "clients":
       return "For whom";
     case "certificates":
@@ -966,14 +973,6 @@ export function Page({
       activeOpenSource !== null && effectiveWhere === "inline" && activeOpenSource.lineKey === line.key;
     const inlineSrc = inlineOpen ? sourceByN.get(activeOpenSource.n) ?? null : null;
 
-    // With something held on the page, a line without a number may have a held source: then nothing is said of it.
-    const openedNote =
-      isOpenedMode && line.refs.length === 0 && heldCount === 0 && (line.sureState === "yes" || line.sureState === "waiting")
-        ? line.sureState === "yes" ? CARD_WORDS.onlyYourOwnWord : CARD_WORDS.noSourceOnFile
-        : isOpenedMode && line.refs.length === 1 && (line.sureState === "waiting" || line.sureState === "one")
-          ? SURE.one.word
-          : line.note;
-
     return (
       <li
         key={line.key}
@@ -1016,7 +1015,7 @@ export function Page({
             )}
             {line.aside && <span className="pg-note"> {line.aside}</span>}
             {line.dates && <span className="pg-dates"> {line.dates}</span>}
-            {openedNote && <span className="pg-note"> {openedNote}</span>}
+            {line.note && <span className="pg-note"> {line.note}</span>}
             <span className="pg-line-end">
               {renderLineMark(line)}
               {line.refs.length > 0 && (
@@ -1325,28 +1324,27 @@ export function Page({
             <p className="pg-when">{explained.when}</p>
             {ties.map((tie, i) => (
               <p className="pg-ties" key={i}>
-                {tie.before}{" "}
-                {tie.links.map((to, j) => (
-                  <Fragment key={to.link}>
-                    {j > 0 && (tie.before === "A client of" && j === 1 ? " at " : ", ")}
-                    {onOpen ? (
-                      <a
-                        className="pg-a"
-                        href={linkHref(to.link)}
-                        data-link={to.link}
-                        onClick={(e) => {
-                          if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-                          e.preventDefault();
-                          onOpen(to.link, e.currentTarget);
-                        }}
-                      >
-                        {to.name}
-                      </a>
-                    ) : (
-                      to.name
-                    )}
-                  </Fragment>
-                ))}
+                {tie.words.map((word, j) =>
+                  typeof word === "string" ? (
+                    <Fragment key={j}>{word}</Fragment>
+                  ) : onOpen ? (
+                    <a
+                      key={j}
+                      className="pg-a"
+                      href={linkHref(word.link)}
+                      data-link={word.link}
+                      onClick={(e) => {
+                        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                        e.preventDefault();
+                        onOpen(word.link, e.currentTarget);
+                      }}
+                    >
+                      {word.name}
+                    </a>
+                  ) : (
+                    <Fragment key={j}>{word.name}</Fragment>
+                  ),
+                )}
               </p>
             ))}
             {explainedParts.length > 0 && (
@@ -1464,7 +1462,7 @@ export function Page({
               {[...new Map(groups.flatMap((g) => (g.at === undefined ? [] : [[g.atId, g.at] as const])))].map(([atId, at], n) => (
                 <section key={atId} className="pg-sec" aria-labelledby={`${uid}-at-${n}`}>
                   <SectionHeading id={`${uid}-at-${n}`} className="pg-sec-h">
-                    At {at}, role not named
+                    Tied to {at} itself
                   </SectionHeading>
                   {groups
                     .filter((g) => g.at !== undefined && g.atId === atId)
@@ -1479,8 +1477,7 @@ export function Page({
                 </section>
               ))}
 
-              {empty?.none && <p className="pg-none">{empty.none}</p>}
-              {empty?.ownWord && <p className="pg-own soft">{empty.ownWord}</p>}
+              {empty && <p className="pg-none">{empty}</p>}
               {isOpenedMode && sources.length === 0 && heldCount > 0 && (
                 <p className="pg-held">
                   <SureMark state="held" alone quiet /> <span>{heldPiecesCount(heldCount)}</span>

@@ -116,6 +116,7 @@ export function everyDoor(db: DatabaseSync): string {
         forWhom: _forWhom,
         where: _where,
         technologyList: _technologyList,
+        presence: _presence,
         ...rest
       }) => rest),
       listEvidence: links.map((fact) => listEvidence(db, { fact })),
