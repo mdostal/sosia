@@ -1,9 +1,9 @@
 // "These two are one" on an opened page (rt-85, PANT-4881). Everybody and everything is made up.
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import type { FormsKeep } from "../parts/piece-forms.ts";
+import { FormsKeep } from "../parts/piece-forms.ts";
 import { PieceForms } from "../parts/PieceForms.tsx";
 import { fakeServer, type Reply } from "./fake-server.ts";
 
@@ -22,7 +22,7 @@ function shown(routes: Record<string, Reply | ((url: URL, init: RequestInit) => 
     "/api/join/undo": { body: { drop: "sosia:fact/2" } },
     ...routes,
   });
-  const onChanged = vi.fn(), onReplaced = vi.fn(), keep: FormsKeep = new Map();
+  const onChanged = vi.fn(), onReplaced = vi.fn(), keep = new FormsKeep();
   render(<PieceForms fact={fact} offered empty={null} tied={false} readOnly={false} level={3} keep={keep} onChanged={onChanged} onReplaced={onReplaced} {...more} />);
   return { ...server, onChanged, onReplaced, keep };
 }
@@ -84,7 +84,7 @@ it("leads to the piece that stays when the other name is picked, with the receip
   await userEvent.click(screen.getByRole("button", { name: "Join" }));
   await vi.waitFor(() => expect(onReplaced).toHaveBeenCalledWith("sosia:fact/1", "sosia:fact/2"));
   expect(onChanged).not.toHaveBeenCalled();
-  expect(keep.get("sosia:fact/2")).toMatchObject({ kind: "joined", join: 7, keep: { name: "PressTools" }, drop: { name: "Press tools" } });
+  expect(keep.of("sosia:fact/2").receipt).toMatchObject({ kind: "joined", join: 7, keep: { name: "PressTools" }, drop: { name: "Press tools" } });
 });
 
 it("says why two cannot be joined, with nothing to press for it", async () => {
@@ -113,4 +113,34 @@ it("a refused undo leaves the joined receipt and says why", async () => {
   await userEvent.click(await screen.findByRole("button", { name: "Undo" }));
   expect((await screen.findByRole("alert")).textContent).toBe("Undo refused. A later yes changed a tie that moved; take that one back first. Your twin did not change.");
   expect(screen.getByRole("heading", { name: "Joined PressTools into Press tools." })).toBeTruthy();
+});
+
+it("drawn in another place it keeps the search, then both lists and the name that stays; Join comes only with both lists", async () => {
+  let come: (reply: Reply) => void = () => {}, joined: (reply: Reply) => void = () => {};
+  const { calls } = fakeServer({
+    "/api/join/others": { body: { fact, others: [other(3, "Fennelscript"), other(2, "PressTools")] } },
+    "/api/join": (_url, init) => new Promise<Reply>((done) => (init.method === "POST" ? (joined = done) : (come = done))),
+  });
+  const keep = new FormsKeep(), page = (place: string) => <PieceForms key={place} fact={fact} offered empty={null} tied={false} readOnly={false} level={3} keep={keep} />;
+  const { rerender } = render(page("a"));
+  await userEvent.click(screen.getByRole("button", { name: "These two are one" }));
+  await userEvent.type(await screen.findByRole("searchbox"), "press");
+  rerender(page("b"));
+  expect(screen.getByRole<HTMLInputElement>("searchbox").value).toBe("press");
+  expect(document.activeElement).toBe(screen.getByRole("searchbox"));
+  await userEvent.click(screen.getByRole("button", { name: "PressTools: Compare with Press tools" }));
+  rerender(page("c"));
+  expect(screen.queryByRole("button", { name: "Join" })).toBeNull();
+  expect(screen.queryByRole("radio")).toBeNull();
+  await act(async () => come({ body: look }));
+  await userEvent.click(screen.getByRole("radio", { name: "Press tools" }));
+  rerender(page("d"));
+  expect(screen.getAllByRole("article")).toHaveLength(2);
+  expect(screen.getByRole<HTMLInputElement>("radio", { name: "Press tools" }).checked).toBe(true);
+  await userEvent.click(screen.getByRole("button", { name: "Join" }));
+  rerender(page("e"));
+  await act(async () => joined({ body: { join: 7, keep: "sosia:fact/1" } }));
+  expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Joined PressTools into Press tools." }));
+  expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
+  expect(calls.filter((c) => c.init.method === "POST")).toHaveLength(1);
 });

@@ -1,11 +1,13 @@
 // The /api/opened/:id route (story rt-78, PANT-4873): the tree under a job. Reads only.
 import type { IncomingMessage, ServerResponse } from "node:http";
 
+import { joinedInto } from "../../joined.ts";
 import { opened } from "../../opened.ts";
 import { badRequest, fail, json, notFound, withTwin } from "../http.ts";
 
 /**
  * - GET /api/opened/<id>: the tree under a job (employer or role), or the fact with empty groups for other kinds.
+ *   A fact that was joined into another gives that one, under its own link: an address of before the join still opens.
  *   400 when id is not a positive integer, 404 when unknown/withdrawn/held, 409 no_twin without a twin.
  */
 export function openedRoute(req: IncomingMessage, res: ServerResponse, opts: { home: string }, pathname: string): void {
@@ -17,7 +19,8 @@ export function openedRoute(req: IncomingMessage, res: ServerResponse, opts: { h
   if (!Number.isSafeInteger(id)) throw badRequest();
 
   const { value, importedAt } = withTwin(opts.home, (db) => {
-    const tree = opened(db, id);
+    const into = joinedInto(db, id);
+    const tree = opened(db, into ?? id);
     if (!tree) throw notFound();
     return tree;
   });

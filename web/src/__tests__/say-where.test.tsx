@@ -1,12 +1,11 @@
 // "Say where" on an opened page (rt-85, PANT-4881). Everybody and everything is made up.
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { afterSaying, saidWhereWords } from "../parts/card-words.ts";
 import { yearsSaid } from "../parts/dates.ts";
-import type { FormsKeep } from "../parts/piece-forms.ts";
+import { FormsKeep } from "../parts/piece-forms.ts";
 import { PieceForms } from "../parts/PieceForms.tsx";
 import { fakeServer, type Reply } from "./fake-server.ts";
 
@@ -26,7 +25,7 @@ const saved = { suggestion: 9, suggestions: [8, 9], link: "sosia:edge/5", place:
 function shown(routes: Record<string, Reply | ((url: URL, init: RequestInit) => Reply | Promise<Reply>)> = {}, more: Partial<Parameters<typeof PieceForms>[0]> = {}) {
   const server = fakeServer({ [WHERE]: (_url, init) => (init.method === "POST" ? { body: saved } : { body: { fact, places } }), [UNDO]: { body: {} }, ...routes });
   const onChanged = vi.fn(), onSessionEnded = vi.fn();
-  const view = render(<PieceForms fact={fact} offered empty="Not tied to any work." tied={false} readOnly={false} level={3} keep={new Map()} onChanged={onChanged} onSessionEnded={onSessionEnded} {...more} />);
+  const view = render(<PieceForms fact={fact} offered empty="Not tied to any work." tied={false} readOnly={false} level={3} keep={new FormsKeep()} onChanged={onChanged} onSessionEnded={onSessionEnded} {...more} />);
   return { ...server, onChanged, onSessionEnded, ...view };
 }
 const open = async () => {
@@ -97,6 +96,20 @@ describe("Say where", () => {
     expect(screen.getByRole("heading", { name: /You said so/ })).toBeTruthy();
   });
 
+  it("an undo that did not work says what is so, without a word of a choice, and can be pressed again", async () => {
+    let times = 0;
+    shown({ [UNDO]: () => (++times === 1 ? { status: 409, body: { error: { code: "busy", message: "Another program is writing to your twin." } } } : times === 2 ? Promise.reject(new TypeError("Failed to fetch")) : { body: {} }) });
+    await userEvent.click(await open());
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    const undo = await screen.findByRole("button", { name: "Undo" });
+    await userEvent.click(undo);
+    expect((await screen.findByRole("alert")).textContent).toBe("Not undone. Another program is writing to your twin. Your twin did not change. Try again.");
+    await userEvent.click(undo);
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Sosia did not answer, so it is not known whether this was undone. Try again."));
+    await userEvent.click(undo);
+    expect(await screen.findByRole("heading", { name: /^Removed\./ })).toBeTruthy();
+  });
+
   it("filters from ten places on, and a choice that is filtered away is still named", async () => {
     const ten = [...places, ...Array.from({ length: 7 }, (_, i) => ({ id: 20 + i, link: `sosia:fact/${20 + i}`, kind: "employer", name: `Firm ${i}`, from: null, to: null }))];
     shown({ [WHERE]: { body: { fact, places: ten } } });
@@ -140,18 +153,116 @@ describe("Say where", () => {
   });
 
   it("keeps the receipt for the page it stands on, until a paper changed", async () => {
-    const keep: FormsKeep = new Map([["sosia:fact/1", { kind: "said", said: saved as never }]]);
-    let change = () => {};
-    function Held() {
-      const [map, setMap] = useState(keep);
-      change = () => setMap(new Map());
-      return <PieceForms fact={fact} offered empty={null} tied readOnly={false} level={3} keep={map} />;
-    }
+    const keep = new FormsKeep();
+    keep.leave(fact.link, { kind: "said", said: saved as never });
     fakeServer({});
-    render(<Held />);
+    render(<PieceForms fact={fact} offered empty={null} tied readOnly={false} level={3} keep={keep} />);
     expect(screen.getByRole("heading", { name: /You said so/ })).toBeTruthy();
-    act(() => change());
+    act(() => keep.clear());
     expect(screen.queryByRole("heading", { name: /You said so/ })).toBeNull();
+  });
+});
+
+describe("the page is drawn in another place", () => {
+  /** The same page under another row: everything in it is made anew. */
+  function moving(routes: Parameters<typeof fakeServer>[0]) {
+    const server = fakeServer(routes), keep = new FormsKeep(), onChanged = vi.fn();
+    const page = (place: string) => <PieceForms key={place} fact={fact} offered empty={null} tied={false} readOnly={false} level={3} keep={keep} onChanged={onChanged} />;
+    const view = render(page("a"));
+    return { ...server, keep, onChanged, move: (to = "b") => view.rerender(page(to)), gone: () => view.rerender(<p>Another page</p>) };
+  }
+  const later = () => {
+    let come: (reply: Reply) => void = () => {};
+    const reply = new Promise<Reply>((done) => (come = done));
+    return { reply, come: (r: Reply) => act(async () => come(r)) };
+  };
+  const ten = [...places, ...Array.from({ length: 7 }, (_, i) => ({ id: 20 + i, link: `sosia:fact/${20 + i}`, kind: "employer", name: `Firm ${i}`, from: null, to: null }))];
+
+  it("the open form stays with its choice and its search, asks nothing again, and the focus stays on its control", async () => {
+    const { calls, move } = moving({ [WHERE]: { body: { fact, places: ten } } });
+    await userEvent.click(await open());
+    const typed = screen.getByRole("searchbox");
+    await userEvent.type(typed, "larks");
+    move();
+    expect(screen.getByRole<HTMLInputElement>("searchbox").value).toBe("larks");
+    expect(screen.getByRole("searchbox")).not.toBe(typed);
+    expect(document.activeElement).toBe(screen.getByRole("searchbox"));
+    expect(screen.getByRole<HTMLInputElement>("radio", { name: /^Larkspur/ }).checked).toBe(true);
+    expect(calls).toHaveLength(1);
+    await userEvent.click(screen.getByRole("radio", { name: /^Larkspur/ }));
+    move("c");
+    expect(document.activeElement).toBe(screen.getByRole("radio", { name: /^Larkspur/ }));
+  });
+
+  it("a list that is still read comes in the new place", async () => {
+    const list = later();
+    const { move } = moving({ [WHERE]: () => list.reply });
+    await userEvent.click(screen.getByRole("button", { name: "Say where" }));
+    move();
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Where did you use Press tools?" }));
+    await list.come({ body: { fact, places } });
+    expect(screen.getAllByRole("radio")).toHaveLength(3);
+  });
+
+  it("a save that answers after the move gives its receipt and its Undo, once", async () => {
+    const save = later();
+    const { calls, onChanged, move } = moving({ [WHERE]: (_url, init) => (init.method === "POST" ? save.reply : { body: { fact, places } }), [UNDO]: { body: {} } });
+    await userEvent.click(await open());
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    move();
+    const again = screen.getByRole("button", { name: "Saving…" });
+    expect(document.activeElement).toBe(again);
+    await userEvent.click(again);
+    await save.come({ body: saved });
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: /You said so/ }));
+    expect(onChanged).toHaveBeenCalledTimes(1);
+    await userEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await screen.findByRole("heading", { name: /^Removed\./ });
+    expect(sent(calls)).toEqual([[WHERE, { fact: 1, to: 2 }], [UNDO, { suggestions: [8, 9] }]]);
+  });
+
+  it("a save that answers while another page stands there leaves the focus alone, and the receipt is there on the way back", async () => {
+    const save = later();
+    const { onChanged, move, gone } = moving({ [WHERE]: (_url, init) => (init.method === "POST" ? save.reply : { body: { fact, places } }) });
+    await userEvent.click(await open());
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    gone();
+    await act(() => new Promise((done) => setTimeout(done)));
+    await save.come({ body: saved });
+    expect(onChanged).toHaveBeenCalledTimes(1);
+    move();
+    expect(screen.getByRole("heading", { name: /You said so/ })).toBeTruthy();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("Cancel while it is being saved does not lose the Undo", async () => {
+    const save = later();
+    moving({ [WHERE]: (_url, init) => (init.method === "POST" ? save.reply : { body: { fact, places } }) });
+    await userEvent.click(await open());
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await save.come({ body: saved });
+    expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
+  });
+
+  it("an answer that comes after a paper was held shows nothing, and the page is still read again", async () => {
+    const save = later();
+    const { keep, onChanged } = moving({ [WHERE]: (_url, init) => (init.method === "POST" ? save.reply : { body: { fact, places } }) });
+    await userEvent.click(await open());
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    act(() => keep.clear());
+    await save.come({ body: saved });
+    expect(document.body.textContent).not.toContain("Larkspur");
+    expect(onChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it("a press beside the form is not taken back when the page moves", async () => {
+    const { move } = moving({ [WHERE]: { body: { fact, places } } });
+    await open();
+    (document.activeElement as HTMLElement).blur();
+    await act(() => new Promise((done) => setTimeout(done)));
+    move();
+    expect(document.activeElement).toBe(document.body);
   });
 });
 

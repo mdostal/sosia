@@ -9,7 +9,7 @@ import { ApiError, get, type FactRow, type Moment, type Opened as SourceOpened, 
 import { getOpened, type Opened as FactOpened } from "../api/opened.ts";
 import type { SpansAnswer } from "../api/spans.ts";
 import type { AskedKeep } from "../parts/asked.ts";
-import type { FormsKeep } from "../parts/piece-forms.ts";
+import { FormsKeep } from "../parts/piece-forms.ts";
 import { getStatus, whyNotOpen } from "../parts/cannot-open.ts";
 import { yearsLines, type Rect, type YearsLine } from "../parts/explain-place.ts";
 import { drawn, explainWords, timeSaid, type Piece } from "../parts/explain-words.ts";
@@ -407,7 +407,7 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
   const pendingScrollAnchor = useRef<{ rowKey: string; beforeTop: number } | null>(null);
   const openedCache = useRef<Map<string, FactOpened>>(new Map());
   const askedKeep = useRef<AskedKeep>(new Map());
-  const [formsKeep, setFormsKeep] = useState<FormsKeep>(() => new Map());
+  const [formsKeep] = useState(() => new FormsKeep());
   const pageReqSeq = useRef(0);
   /** The addresses this screen wrote whose change has not been heard yet, oldest first. */
   const written = useRef<string[]>([]);
@@ -602,8 +602,18 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
       try {
         const data = await getOpened(factId);
         if (!mounted.current || pageReqSeq.current !== seq) return;
-        openedCache.current.set(link, data);
-        setPageState({ link, state: "ready", data });
+        // An address of before a join opens the piece that stayed, in the same place and under its own address.
+        const shown = data.fact.link;
+        if (shown !== link) {
+          const from = readRoute(window.location.hash);
+          window.history.replaceState(window.history.state, "", buildTimelineHash(at, shown, from.screen === "timeline" ? from.from ?? null : null));
+          if (wantFocus.current && wantFocus.current.kind !== "row" && wantFocus.current.link === link) wantFocus.current.link = shown;
+          setFreshPageLink((was) => (was === link ? shown : was));
+          setPageAnchor((prev) => (prev?.link === link ? { ...prev, link: shown } : prev));
+          setPageStack((prev) => prev.map((entry) => (entry.link === link ? { link: shown } : entry)).filter((entry, i, all) => i === 0 || entry.link !== all[i - 1]!.link));
+        }
+        openedCache.current.set(shown, data);
+        setPageState({ link: shown, state: "ready", data });
       } catch (error: unknown) {
         if (!mounted.current || pageReqSeq.current !== seq) return;
         if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
@@ -616,7 +626,7 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
         setPageState({ link, state: "failed", error: msg });
       }
     },
-    [onSessionEnded],
+    [at, onSessionEnded],
   );
 
   // Sync from URL prop (`openProp` from App.tsx) and browser Back/Forward (`hashchange`).
@@ -748,19 +758,19 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
     const pressed = pageAnchor?.link === link ? pageAnchor : null;
     wantFocus.current = link ? { kind: "button", link, opener: to ?? pressed?.opener, triggerId: pressed?.triggerId } : null;
     askedKeep.current.clear();
-    setFormsKeep(new Map());
+    formsKeep.clear();
     setPageStack([]);
     setPageAnchor(null);
     setPageState(null);
     setPageFocusLink(null);
     setFreshPageLink(null);
     writeHash(null);
-  }, [pageAnchor, pageStack, writeHash]);
+  }, [formsKeep, pageAnchor, pageStack, writeHash]);
 
   /** A paper was held, let go or forgotten: nothing that was read before it may stand or come back, no name of a page to go back to either. */
   const changed = useCallback(() => {
     askedKeep.current.clear();
-    setFormsKeep(new Map());
+    formsKeep.clear();
     openedCache.current.clear();
     pageReqSeq.current += 1; // What is still being read was asked before the change.
     void loadAll();
@@ -779,7 +789,7 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
       setFreshPageLink(null);
       writeHash(null);
     });
-  }, [loadAll, loadOpenedPage, writeHash]);
+  }, [formsKeep, loadAll, loadOpenedPage, writeHash]);
 
   const onAnswered = useCallback(() => {
     openedCache.current.clear();
@@ -791,7 +801,13 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
   /** The open piece was joined into another: that one stands in its place, also on the way back. Its receipt takes the focus. */
   const onReplaced = useCallback(
     (from: string, to: string) => {
+      if (!mounted.current) return;
       openedCache.current.clear();
+      // The owner went on to another page while it was joined: that page stays, and only the way back leads to the kept one.
+      if (openNow.current !== from) {
+        setPageStack((prev) => prev.map((entry) => (entry.link === from ? { link: to } : entry)));
+        return onAnswered();
+      }
       wantFocus.current = null;
       setPageFocusLink(null);
       setPageAnchor((prev) => (prev?.link === from ? { ...prev, link: to } : prev));
@@ -800,7 +816,7 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
       void loadAll();
       void loadOpenedPage(to, true);
     },
-    [loadAll, loadOpenedPage, writeHash],
+    [loadAll, loadOpenedPage, onAnswered, writeHash],
   );
 
   const retryPage = useCallback(() => {

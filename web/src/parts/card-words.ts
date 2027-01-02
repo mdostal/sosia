@@ -347,6 +347,8 @@ export const WHERE_WORDS = {
   undoRefused: "Undo refused.",
   undoFailed: "Not undone.",
   unchanged: "Your twin did not change.",
+  undoAgain: "Your twin did not change. Try again.",
+  undoNoAnswer: "Sosia did not answer, so it is not known whether this was undone. Try again.",
   noAnswer: "Sosia did not answer, so it is not known whether this was written. Your choice is still here.",
   nothingLeft: "No evidence of that tie is left.",
   nothingLeftUntied: "No evidence of that tie is left, and “Not tied to any work” is back.",

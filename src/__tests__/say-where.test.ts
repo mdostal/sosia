@@ -300,7 +300,10 @@ describe("join", () => {
       expect(page).toContain("Evening teacher");
       expect(opened(db, ids["PressTools"]!)).toBeNull();
     });
+    // The address of before opens the one that stayed, until the two are two again.
+    expect(await ask("GET", `/api/opened/${ids["PressTools"]}`)).toMatchObject({ status: 200, json: { fact: { id: ids["Press tools"], name: "Press tools" } } });
     expect(await ask("POST", "/api/join/undo", { join: joined.json.join })).toMatchObject({ status: 200, json: { drop: `sosia:fact/${ids["PressTools"]}` } });
+    expect((await ask("GET", `/api/opened/${ids["PressTools"]}`)).json.fact.name).toBe("PressTools");
     const after = everything(home);
     delete (before as any).joins;
     delete (after as any).joins;

@@ -124,7 +124,6 @@ export function piecesShown(db: DatabaseSync) {
     place,
     ties: (id: number): ShownTie[] => tied(id).map((t) => ({ ...withYears(t.other), edge: t.edge, relation: t.relation, state: t.state })),
     employersOf,
-    /** The tie between two, when it is shown and has the owner's yes. */
     /** The page says "Not tied to any work": of a technology nothing ties to work, not even something held or waiting. */
     untied: (at: ShownPiece): boolean => TECHNOLOGY.has(at.kind) && listFacts(db, { one: at.id }).items[0]?.presence?.used === "none",
 

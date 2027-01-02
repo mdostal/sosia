@@ -1,46 +1,36 @@
 // "These two are one" (rt-85, PANT-4881): find the other name, read both side by side, pick which name stays, join.
-import { useEffect, useId, useRef, useState } from "react";
+import { useId } from "react";
 
-import { ApiError } from "../api.ts";
-import { getOthers, join, lookAtBoth, type JoinSide, type OtherPiece } from "../api/join.ts";
+import type { JoinSide } from "../api/join.ts";
 import { CARD_WORDS, compareWith, findOther, JOIN_WORDS, moreToFind, noOther, nothingMatches, otherRowWords, papersWords, pieceKind, sameTiesWords } from "./card-words.ts";
 import { yearsSaid } from "./dates.ts";
-import { FormBox, FormError, useAsked, whyNot, type FormHeading } from "./FormBox.tsx";
-import { factId, found, type Ends } from "./piece-forms.ts";
+import { FormBox, FormError, type FormHeading } from "./FormBox.tsx";
+import { factId, found, type JoinForm } from "./piece-forms.ts";
+import type { FormProps } from "./SayWhere.tsx";
 
 /** So many at first; the rest is found by typing. */
 const SHOWN = 12;
 
-export interface JoinProps {
-  fact: { id: number; kind: string; name: string };
-  readOnly: boolean;
-  level: FormHeading;
-  onClose: () => void;
-  onJoined: (done: { join: number; staysAt?: string } & Ends) => void;
-  onSessionEnded: () => void;
+type Props = FormProps<JoinForm>;
+export function Join(props: Props) {
+  return props.form.other ? <Compare {...props} /> : <Find {...props} />;
 }
 
-export function Join(props: JoinProps) {
-  const [other, setOther] = useState<OtherPiece | null>(null);
-  const [typed, setTyped] = useState("");
-  return other ? <Compare {...props} other={other} onOther={() => setOther(null)} /> : <Find {...props} typed={typed} onTyped={setTyped} onPick={setOther} />;
-}
-
-function Find({ fact, readOnly, level, onClose, onSessionEnded, typed, onTyped, onPick }: JoinProps & { typed: string; onTyped: (typed: string) => void; onPick: (other: OtherPiece) => void }) {
+function Find({ link, fact, readOnly, level, keep, form: { others: got, typed } }: Props) {
   const uid = useId();
-  const { got, again } = useAsked(() => getOthers(fact.id), [fact.id], onSessionEnded);
-  const others = got.state === "ready" ? got.value.others : [];
+  const onClose = () => keep.close(link);
+  const others = got.state === "ready" ? got.value : [];
   const hits = found(others, typed, (o) => o.at ?? "", fact.name);
   return (
     <FormBox title={JOIN_WORDS.find} level={level} lead={JOIN_WORDS.findLead} readOnly={readOnly} onClose={onClose}>
       {got.state === "asking" && <p className="soft mo-wait" role="status">{JOIN_WORDS.reading}</p>}
-      {got.state === "failed" && <FormError head={null} body={JOIN_WORDS.notRead} onAgain={again} />}
+      {got.state === "failed" && <FormError head={null} body={JOIN_WORDS.notRead} onAgain={() => keep.read(link)} />}
       {got.state === "ready" && !others.length && <p>{noOther(fact.kind)}</p>}
       {others.length > 0 && (
         <div className="mo-appear">
           <div className="pf-field">
             <label htmlFor={`${uid}-f`}>{findOther(fact.kind)}</label>
-            <input id={`${uid}-f`} type="search" autoComplete="off" value={typed} placeholder={JOIN_WORDS.example} onChange={(e) => onTyped(e.target.value)} />
+            <input id={`${uid}-f`} data-pf="search" type="search" autoComplete="off" value={typed} placeholder={JOIN_WORDS.example} onChange={(e) => keep.type(link, e.target.value)} />
           </div>
           <ul className="pf-list pf-others">
             {hits.slice(0, SHOWN).map((o) => (
@@ -49,7 +39,7 @@ function Find({ fact, readOnly, level, onClose, onSessionEnded, typed, onTyped, 
                   <b>{o.name}</b>
                   <small>{otherRowWords(o, yearsSaid(o))}</small>
                 </span>
-                <button type="button" className="btn mo-press" aria-label={`${o.name}: ${compareWith(fact.name)}`} onClick={() => onPick(o)}>{compareWith(fact.name)}</button>
+                <button type="button" data-pf={`with-${o.id}`} className="btn mo-press" aria-label={`${o.name}: ${compareWith(fact.name)}`} onClick={() => keep.compare(link, o)}>{compareWith(fact.name)}</button>
               </li>
             ))}
           </ul>
@@ -57,7 +47,7 @@ function Find({ fact, readOnly, level, onClose, onSessionEnded, typed, onTyped, 
         </div>
       )}
       <div className="pf-acts">
-        <button type="button" className="btn mo-press" onClick={onClose}>{got.state === "ready" && !others.length ? CARD_WORDS.close : CARD_WORDS.cancel}</button>
+        <button type="button" data-pf="close" className="btn mo-press" onClick={onClose}>{got.state === "ready" && !others.length ? CARD_WORDS.close : CARD_WORDS.cancel}</button>
       </div>
     </FormBox>
   );
@@ -90,37 +80,11 @@ function Side({ side, level }: { side: JoinSide; level: FormHeading }) {
   );
 }
 
-function Compare({ fact, other, readOnly, level, onClose, onOther, onJoined, onSessionEnded }: JoinProps & { other: OtherPiece; onOther: () => void }) {
+function Compare({ link, readOnly, level, keep, form: { look: got, stays, saving: joining, error } }: Props) {
   const uid = useId();
-  const { got, again } = useAsked(() => lookAtBoth(fact.id, other.id), [fact.id, other.id], onSessionEnded);
-  const [stays, setStays] = useState<number | null>(null);
-  const [joining, setJoining] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const live = useRef(true);
-  useEffect(() => {
-    live.current = true;
-    return () => void (live.current = false);
-  }, []);
+  const onClose = () => keep.close(link);
   const sides = got.state === "ready" ? [got.value.keep, got.value.drop] : [];
   const refused = got.state === "ready" ? got.value.refused : null;
-
-  const save = async () => {
-    const keep = sides.find((s) => factId(s.link) === stays), drop = sides.find((s) => factId(s.link) !== stays);
-    if (!keep || !drop || joining || readOnly || refused) return;
-    // Two projects of two employers: a piece has one employer, so the kept one keeps its own.
-    const staysAt = keep.employer && drop.employer && keep.employer !== drop.employer ? keep.employer : undefined;
-    setJoining(true);
-    setError(null);
-    try {
-      const done = await join(factId(keep.link), factId(drop.link));
-      if (live.current) onJoined({ join: done.join, keep: { link: keep.link, name: keep.name }, drop: { link: drop.link, name: drop.name }, ...(staysAt && { staysAt }) });
-    } catch (problem) {
-      if (!live.current) return;
-      if (problem instanceof ApiError && problem.code === "session_ended") return onSessionEnded();
-      setError(whyNot(problem));
-      setJoining(false);
-    }
-  };
 
   // Two of one name are told apart by what else is known of them.
   const nameOf = (side: JoinSide): string => {
@@ -130,11 +94,11 @@ function Compare({ fact, other, readOnly, level, onClose, onOther, onJoined, onS
   return (
     <FormBox title={JOIN_WORDS.check} level={level} lead={JOIN_WORDS.checkLead} readOnly={readOnly} onClose={onClose}>
       {got.state === "asking" && <p className="soft mo-wait" role="status">{JOIN_WORDS.reading}</p>}
-      {got.state === "failed" && <FormError head={null} body={JOIN_WORDS.notRead} onAgain={again} />}
+      {got.state === "failed" && <FormError head={null} body={JOIN_WORDS.notRead} onAgain={() => keep.read(link)} />}
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          void save();
+          if (!readOnly) void keep.save(link);
         }}
       >
         {got.state === "ready" && (
@@ -146,7 +110,7 @@ function Compare({ fact, other, readOnly, level, onClose, onOther, onJoined, onS
                 <legend>{JOIN_WORDS.which}</legend>
                 {sides.map((side) => (
                   <label key={side.link}>
-                    <input type="radio" name={`${uid}-stays`} checked={stays === factId(side.link)} disabled={readOnly || joining} onChange={() => setStays(factId(side.link))} />
+                    <input type="radio" data-pf={`stays-${factId(side.link)}`} name={`${uid}-stays`} checked={stays === factId(side.link)} disabled={readOnly || joining} onChange={() => keep.stay(link, factId(side.link))} />
                     <span>{nameOf(side)}</span>
                   </label>
                 ))}
@@ -158,12 +122,12 @@ function Compare({ fact, other, readOnly, level, onClose, onOther, onJoined, onS
         {error && <FormError head={JOIN_WORDS.notJoined} body={error} />}
         <div className="pf-acts">
           {got.state === "ready" && !refused && (
-            <button type="submit" className="btn btn-yes mo-press" disabled={stays === null || readOnly} aria-disabled={joining || undefined} aria-describedby={stays === null && !readOnly ? `${uid}-hint` : undefined}>
+            <button type="submit" data-pf="save" className="btn btn-yes mo-press" disabled={stays === null || readOnly} aria-disabled={joining || undefined} aria-describedby={stays === null && !readOnly ? `${uid}-hint` : undefined}>
               {joining ? JOIN_WORDS.joining : error ? CARD_WORDS.tryAgain : JOIN_WORDS.join}
             </button>
           )}
-          <button type="button" className="btn mo-press" onClick={onOther}>{JOIN_WORDS.other}</button>
-          <button type="button" className="btn mo-press" onClick={onClose}>{CARD_WORDS.cancel}</button>
+          <button type="button" data-pf="other" className="btn mo-press" onClick={() => keep.compare(link, null)}>{JOIN_WORDS.other}</button>
+          <button type="button" data-pf="close" className="btn mo-press" onClick={onClose}>{CARD_WORDS.cancel}</button>
         </div>
         {got.state === "ready" && !refused && stays === null && !readOnly && <p id={`${uid}-hint`} className="soft pf-hint">{JOIN_WORDS.hint}</p>}
       </form>

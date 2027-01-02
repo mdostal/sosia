@@ -216,6 +216,105 @@ test("join: when the other name stays, its page comes with the receipt", async (
   await expect(other.getByRole("heading", { name: "Undone. PressTools and Press tools are two pages again." })).toBeFocused();
 });
 
+/** Holds back what the Timeline reads, and optionally what a save answers. */
+async function slow(page: Page, reads: number, saves = 0): Promise<void> {
+  const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
+  await page.route(/\/api\/(spans|facts|themes)\b/, async (route) => (await wait(reads), route.continue()));
+  if (saves) await page.route(/\/api\/(say-where|join)(\/undo)?$/, async (route) => (route.request().method() === "POST" && (await wait(saves)), route.continue()));
+}
+const inForms = (page: Page) => page.evaluate(() => document.activeElement?.closest(".pf") !== null && document.activeElement !== document.body);
+/** The line the page stands under: its place in the list. */
+const rowOf = (here: Locator) => here.evaluate((el) => el.closest("[data-row-key]")?.getAttribute("data-row-key") ?? "");
+
+test("the next form opened from a receipt stays when the Timeline has been read again and the page moves", async ({ page, serve }) => {
+  const here = await openPage(page, await serve("places"), "Press tools");
+  await slow(page, 600);
+  await sayLarkspur(here);
+  await button(here, "Undo").click();
+  await expect(here.getByRole("heading", { name: /^Removed\./ })).toBeFocused();
+  const again = page.waitForResponse((r) => r.url().includes("/api/spans"));
+  await here.locator('[data-pf="again"]').click();
+  await here.getByRole("radio", { name: /^Tide charts/ }).check();
+  await again;
+  await page.waitForTimeout(1_500);
+  await expect(here.getByRole("radio", { name: /^Tide charts/ })).toBeChecked();
+  await expect(here.getByRole("radio", { name: /^Tide charts/ })).toBeFocused();
+  await button(here, "Save").click();
+  await expect(here.getByRole("heading", { name: /^Press tools was used in Tide charts/ })).toBeFocused();
+});
+
+test("a second save that answers after the page moved still gives its receipt and its Undo", async ({ page, serve }) => {
+  const here = await openPage(page, await serve("places"), "Press tools");
+  const first = await rowOf(here);
+  await slow(page, 700);
+  await sayLarkspur(here);
+  await here.locator('[data-pf="again"]').click();
+  await here.getByRole("radio", { name: /^Tide charts/ }).check();
+  await slow(page, 700, 1_500);
+  await button(here, "Save").click();
+  await expect.poll(() => rowOf(here)).not.toBe(first);
+  await expect(button(here, "Saving…")).toBeFocused();
+  await expect(here.getByRole("heading", { name: /^Press tools was used in Tide charts/ })).toBeFocused();
+  await button(here, "Undo").click();
+  await expect(here.getByRole("heading", { name: "Removed. Press tools is no longer tied to Tide charts." })).toBeFocused();
+  await page.waitForTimeout(1_500);
+  expect(await inForms(page)).toBe(true);
+});
+
+for (const [from, to] of [[1440, 390], [390, 1440]] as const) {
+  test(`a page opened by its row keeps its forms when the window goes from ${from} to ${to}`, async ({ page, serve }) => {
+    await page.setViewportSize({ width: from, height: 900 });
+    await enter(page, await serve("places"));
+    await page.goto(`${page.url().replace(/#.*$/, "")}#/timeline`);
+    await page.getByRole("button", { name: /^PressTools\b/ }).first().click();
+    const here = page.getByRole("article", { name: "PressTools", exact: true });
+    await here.locator('[data-pf="open-where"]').click();
+    await here.getByRole("radio", { name: /^Larkspur Maps/ }).check();
+    await page.setViewportSize({ width: to, height: 900 });
+    await expect(here.getByRole("radio", { name: /^Larkspur Maps/ })).toBeChecked();
+    await expect(here.getByRole("radio", { name: /^Larkspur Maps/ })).toBeFocused();
+    await button(here, "Cancel").click();
+
+    await button(here, "These two are one").click();
+    await here.getByRole("button", { name: "Press tools: Compare with PressTools" }).click();
+    await here.getByRole("radio", { name: "PressTools", exact: true }).check();
+    await page.setViewportSize({ width: from, height: 900 });
+    await expect(here.getByRole("article")).toHaveCount(2);
+    await expect(here.getByRole("radio", { name: "PressTools", exact: true })).toBeChecked();
+    await slow(page, 0, 800);
+    await button(here, "Join").click();
+    await page.setViewportSize({ width: to, height: 900 });
+    await expect(button(here, "Joining…")).toBeFocused();
+    await expect(here.getByRole("heading", { name: "Joined Press tools into PressTools." })).toBeFocused();
+    await page.setViewportSize({ width: from, height: 900 });
+    await button(here, "Undo").click();
+    await page.setViewportSize({ width: to, height: 900 });
+    await expect(here.getByRole("heading", { name: "Undone. PressTools and Press tools are two pages again." })).toBeFocused();
+  });
+}
+
+test("after a join where the other name stays, Back, Forward and a new window open the one that stayed", async ({ page, serve }) => {
+  const served = await serve("places");
+  const here = await openPage(page, served, "Press tools");
+  await compare(here);
+  await here.getByRole("radio", { name: "PressTools", exact: true }).check();
+  await button(here, "Join").click();
+  const other = page.getByRole("article", { name: "PressTools", exact: true });
+  await expect(other.getByRole("heading", { name: "Joined Press tools into PressTools." })).toBeFocused();
+  await page.goBack();
+  await expect(other).toBeVisible();
+  await expect(page.getByText("could not open this page")).toHaveCount(0);
+  await expect(other.locator(".pg-title")).toBeFocused();
+  await expect.poll(() => decodeURIComponent(page.url())).toContain(served.links!["PressTools"]!);
+  await page.goForward();
+  await expect(other).toBeVisible();
+  await expect(page.locator("article.opened")).toHaveCount(1);
+  await openPage(page, served, "Map developer");
+  await page.goto(`${new URL(served.url).origin}/#/timeline?open=${encodeURIComponent(served.links!["Press tools"]!)}`);
+  await expect(other).toBeVisible();
+  await expect(page.locator("article.opened")).toHaveCount(1);
+});
+
 test("join: refused, and an undo that is refused, each with its reason", async ({ page, serve }) => {
   const served = await serve("places");
   const role = await openPage(page, served, "Map developer");

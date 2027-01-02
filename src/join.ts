@@ -1,8 +1,8 @@
 // Two names that are one thing, in the record (story rt-84, PANT-4880).
 // Joins two facts of one kind in one atomic write(), keeping every row's history so undo
 // walks `moved` backwards to the exact pre-join state. Never writes a second employer edge
-// for one fact, never turns a yes on `drop` into a yes on `keep`, and never stores names
-// or paper words in `joins.moved`.
+// for one fact, never turns a yes on `drop` itself into a yes on `keep`, and never stores names
+// or paper words in `joins.moved`. A tie is one thing under both names: the owner's yes to it stays (rt-85).
 import type { DatabaseSync } from "node:sqlite";
 
 import { sourceKeyOf } from "./distinct-sources.ts";
@@ -82,6 +82,8 @@ export type MovedEntry =
   | { t: "edge_drop"; id: number; at: string; to?: number }
   | { t: "auto_edge"; id: number; was: number; to: number }
   | { t: "ev_edge"; id: number; was: number; to: number; toAt?: string; toSt?: number }
+  /** The tie that stays had no yes of the owner's and the one that went did: `id` has it now, `st` and `at` are what it had. `gone`: the paper it rested on was forgotten since. */
+  | { t: "edge_yes"; id: number; was: number; st: number; at: string; gone?: 1 }
   | { t: "ev_node"; id: number; was: number }
   | { t: "ver"; id: number; was: number; at: string }
   | { t: "ev_ver"; id: number; was: number; to: number }
@@ -91,6 +93,7 @@ export type MovedEntry =
   | ({ t: "marks"; id: number } & HadMarks)
   | { t: "drop"; id: number; at: string };
 
+const STATE_OF: readonly ConfirmationState[] = ["inferred", "proposed", "owner_confirmed"];
 const STATE_CODE: Readonly<Record<ConfirmationState, number>> = { inferred: 0, proposed: 1, owner_confirmed: 2 };
 
 interface RawNodeRow {
@@ -532,6 +535,9 @@ export function joinFacts(home: string, keep: number, drop: number, opts?: { now
       .prepare("SELECT * FROM career_edges WHERE (from_id = ? OR to_id = ?) AND invalidated_at IS NULL ORDER BY id")
       .all(drop, drop) as unknown as RawEdgeRow[];
 
+    // Asked before anything moves, while each yes still stands where the owner gave it.
+    const saidYes = new Set(dropEdges.filter((edge) => states({ edgeId: edge.id }).state === "yes").map((edge) => edge.id));
+
     for (const edge of dropEdges) {
       const other = edge.from_id === drop ? edge.to_id : edge.from_id;
 
@@ -554,9 +560,11 @@ export function joinFacts(home: string, keep: number, drop: number, opts?: { now
       if (existingLive) {
         // Keep `keep`'s edge, move `drop`'s non-duplicate, non-owner-self evidence to it, and withdraw `drop`'s edge.
         const target = `edge:${existingLive.id}`;
+        const keptState = saidYes.has(edge.id) ? statesFor(db, holds)({ edgeId: existingLive.id }).state : "yes";
+        const givesYes = keptState !== "yes" && keptState !== "denied";
         let recordedTargetMeta = false;
         for (const ev of listTargetEvidence.all(`edge:${edge.id}`) as Array<{ id: number; source_kind: string; source: string; passage: string }>) {
-          if (isOwnerSelfEvidence(ev) || hasEvidenceAt.get(target, ev.source, ev.passage)) {
+          if ((isOwnerSelfEvidence(ev) && !givesYes) || hasEvidenceAt.get(target, ev.source, ev.passage)) {
             unindexedEdgeEvidence.push(Number(ev.id));
             continue;
           }
@@ -569,6 +577,10 @@ export function joinFacts(home: string, keep: number, drop: number, opts?: { now
             ...(!recordedTargetMeta ? { toAt: existingLive.updated_at, toSt: STATE_CODE[existingLive.confirmation_state] } : {}),
           });
           recordedTargetMeta = true;
+        }
+        if (givesYes) {
+          db.prepare("UPDATE career_edges SET confirmation_state = 'owner_confirmed', updated_at = ? WHERE id = ?").run(now, existingLive.id);
+          moved.push({ t: "edge_yes", id: existingLive.id, was: edge.id, st: STATE_CODE[existingLive.confirmation_state], at: existingLive.updated_at });
         }
         invalidateCareerEdge(edge.id, { db, now });
         moved.push({ t: "edge_drop", id: edge.id, at: edge.updated_at, to: existingLive.id });
@@ -765,6 +777,8 @@ export function undoJoin(home: string, join: number, opts?: { now?: Date }): { d
 
     // Check whether a later active join rests on any edge, version, or date written by this join.
     const createdEdgeIds = new Set(moved.filter((e): e is Extract<MovedEntry, { t: "edge_new" }> => e.t === "edge_new").map((e) => e.id));
+    const gotYes = new Map(moved.filter((e): e is Extract<MovedEntry, { t: "edge_yes" }> => e.t === "edge_yes").map((e) => [e.id, e]));
+    const sharedEdgeIds = new Set(moved.flatMap((e) => (e.t === "edge_drop" && e.to !== undefined ? [e.to] : [])));
     const movedVersionIds = new Set(moved.filter((e): e is Extract<MovedEntry, { t: "ver" }> => e.t === "ver").map((e) => e.id));
     const laterJoins = db
       .prepare("SELECT id, keep_id, moved FROM joins WHERE id > ? AND undone_at IS NULL ORDER BY id")
@@ -775,6 +789,8 @@ export function undoJoin(home: string, join: number, opts?: { now?: Date }): { d
         (e) =>
           (e.t === "ev_edge" && createdEdgeIds.has(e.to)) ||
           (e.t === "edge_drop" && e.to !== undefined && createdEdgeIds.has(e.to)) ||
+          (e.t === "edge_drop" && e.to !== undefined && gotYes.has(e.to)) ||
+          (e.t === "edge_yes" && sharedEdgeIds.has(e.id)) ||
           (e.t === "ev_ver" && movedVersionIds.has(e.to)) ||
           ((e.t === "dates" || e.t === "fill") && !e.over && later.keep_id === keepId && filled),
       );
@@ -885,6 +901,11 @@ export function undoJoin(home: string, join: number, opts?: { now?: Date }): { d
       ? db.prepare("SELECT target, state FROM auto_accepts WHERE id = ?")
       : null;
 
+    /** What is stored on a tie by now: the yes this join gave it, or what it had. */
+    const yesCode = (edgeId: number, had: number): number => {
+      const yes = gotYes.get(edgeId);
+      return !yes ? had : yes.gone ? STATE_CODE.proposed : STATE_CODE.owner_confirmed;
+    };
     for (const entry of moved) {
       if (entry.t === "ev_edge") {
         const curEv = evTargetStmt.get(entry.id) as { target: string } | undefined;
@@ -926,7 +947,7 @@ export function undoJoin(home: string, join: number, opts?: { now?: Date }): { d
         if (sugYes) {
           throw new JoinError("refused", `A later yes (suggestion ${sugYes.id}) changed a tie that moved; take that one back first`);
         }
-        if (entry.st !== undefined && STATE_CODE[cur.confirmation_state] !== entry.st) {
+        if (entry.st !== undefined && STATE_CODE[cur.confirmation_state] !== yesCode(entry.id, entry.st)) {
           throw new JoinError("refused", "A later yes changed a tie that moved; take that one back first");
         }
         const allowedEv = movedEdgeEvByTarget.get(entry.id) ?? new Set<number>();
@@ -947,22 +968,23 @@ export function undoJoin(home: string, join: number, opts?: { now?: Date }): { d
         if (cur.updated_at !== row.joined_at) {
           throw new JoinError("refused", "A later edit changed a tie that moved; take that one back first");
         }
-      } else if (entry.t === "ev_edge" && entry.toAt !== undefined) {
-        // Shared edge on `keep` that received moved evidence from `drop`.
-        const cur = edgeCheckStmt.get(entry.to) as
+      } else if ((entry.t === "ev_edge" && entry.toAt !== undefined) || (entry.t === "edge_yes" && !createdEdgeIds.has(entry.id))) {
+        // Shared edge on `keep` that received moved evidence, or the yes, from `drop`.
+        const shared = entry.t === "edge_yes" ? { id: entry.id, at: entry.at, st: entry.st } : { id: entry.to, at: entry.toAt, st: entry.toSt };
+        const cur = edgeCheckStmt.get(shared.id) as
           | { id: number; confirmation_state: ConfirmationState; invalidated_at: string | null; updated_at: string }
           | undefined;
         if (!cur || cur.invalidated_at !== null) {
           throw new JoinError("refused", "A later no withdrew a tie that moved; take that one back first");
         }
-        const sugYes = laterEdgeSugStmt?.get(seqAtJoin, entry.to, entry.to) as { id: number } | undefined;
+        const sugYes = laterEdgeSugStmt?.get(seqAtJoin, shared.id, shared.id) as { id: number } | undefined;
         if (sugYes) {
           throw new JoinError("refused", `A later yes (suggestion ${sugYes.id}) changed a tie that moved; take that one back first`);
         }
-        if (entry.toSt !== undefined && STATE_CODE[cur.confirmation_state] !== entry.toSt) {
+        if (shared.st !== undefined && STATE_CODE[cur.confirmation_state] !== yesCode(shared.id, shared.st)) {
           throw new JoinError("refused", "A later yes changed a tie that moved; take that one back first");
         }
-        if (cur.updated_at !== entry.toAt) {
+        if (cur.updated_at !== (gotYes.has(shared.id) ? row.joined_at : shared.at)) {
           throw new JoinError("refused", "A later edit changed a tie that moved; take that one back first");
         }
       } else if (entry.t === "ver") {
@@ -1031,6 +1053,9 @@ export function undoJoin(home: string, join: number, opts?: { now?: Date }): { d
         case "edge_drop":
           restoreEdge.run(entry.at, entry.id);
           restoredEdgeIds.push(entry.id);
+          break;
+        case "edge_yes":
+          db.prepare("UPDATE career_edges SET confirmation_state = ?, updated_at = ? WHERE id = ?").run(STATE_OF[entry.st]!, entry.at, entry.id);
           break;
         case "ev_edge":
           moveEv.run(`edge:${entry.was}`, entry.id);
