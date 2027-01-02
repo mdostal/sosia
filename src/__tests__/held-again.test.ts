@@ -347,6 +347,48 @@ describe.each(["project", "role"] as const)("a date the owner picked on the card
   });
 });
 
+describe("a pick about one end of the dates", () => {
+  const asked = () => read(home, (db) => careerCards(db, { limit: 100 }).cards.flatMap((card) => card.lines).flatMap((line) => conflictsOf(db, line))).find((one) => one.kind === "dates")!;
+  const say = (name: string, dates: { from?: string; to?: string }) => {
+    const other = paper(name, `Long Shelf, as ${name} has it`);
+    suggest(home, { source: other.link, change: { do: "fact", kind: "project", name: "Long Shelf", ...dates }, passage: "Long Shelf" }, later);
+    return other;
+  };
+  const pick = (label: string) => { const one = asked(); answerQuestion(home, { print: one.print, question: one.question, choice: one.choices.find((choice) => choice.label.startsWith(label))!.choice }, later); };
+  const CASES = [
+    ["their own start, the end is the held one's", { validTo: "2021-11" }, { from: "2020-01" }, { from: "2018-03" }, "2020", { valid_from: "2020-01", valid_to: null }],
+    ["the held start, the end was never asked", { validFrom: "2019-04", validTo: "2021-11" }, {}, { from: "2020-01" }, "2019", { valid_from: "2019-04", valid_to: null }],
+    ["their own end, the start is the held one's", { validFrom: "2019-04" }, { to: "2021-10" }, { to: "2023-01" }, "2021", { valid_from: null, valid_to: "2021-10" }],
+  ] as const;
+  it.each(CASES)("says nothing of the other end: %s", (_, held, own, said, label, left) => {
+    const pair = pairOf("project", "Long Shelf", held, own);
+    answerSameName(home, pair.own, pair.other, true, later);
+    say("third.txt", said);
+    const fourth = say("fourth.txt", "from" in said ? { from: "2017-03" } : { to: "2024-03" });
+    pick(label);
+    const full = row(pair.own);
+    for (const more of [() => {}, () => forget(home, fourth.doc)]) {
+      more();
+      holdPaper(home, pair.secret.id);
+      expect(row(pair.own)).toMatchObject(left);
+      releasePaper(home, pair.secret.id);
+      expect(row(pair.own)).toMatchObject({ valid_from: full.valid_from, valid_to: full.valid_to });
+    }
+  });
+  it("given while the paper was held, it does not cover what comes back, also when another paper is forgotten", () => {
+    const pair = pairOf("project", "Long Shelf", { validTo: "2021-11" }, { from: "2020-01" });
+    answerSameName(home, pair.own, pair.other, true, later);
+    holdPaper(home, pair.secret.id);
+    say("third.txt", { from: "2018-03" });
+    const fourth = say("fourth.txt", { from: "2017-03" });
+    pick("2020");
+    releasePaper(home, pair.secret.id);
+    forget(home, fourth.doc);
+    holdPaper(home, pair.secret.id);
+    expect(row(pair.own)).toMatchObject({ valid_from: "2020-01", valid_to: null });
+  });
+});
+
 it("a yes to the whole fact goes on counting when what a second join filled in goes and comes", () => {
   const secret = paper("held.txt", "Oak Shelf, on that page"), free = paper("free.txt", "Long Shelf, as anybody may read");
   const own = plant(free.link, "project", "Long Shelf"), other = plant(secret.link, "project", "Oak Shelf", { validFrom: "2019-04" });

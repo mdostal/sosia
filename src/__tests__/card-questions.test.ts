@@ -569,7 +569,8 @@ describe("later, unknown, print stability, held and forgotten sources", () => {
     const afterOne = allAnswerRows();
     expect(afterOne).toHaveLength(1);
     expect(JSON.parse(afterOne[0]!.suggestion_ids)).toEqual([s2]);
-    expect(afterOne[0]!.undo).toBeNull();
+    // Only which end was asked about stays: no word of the forgotten paper, and nothing to take back with.
+    expect(JSON.parse(afterOne[0]!.undo!)).toEqual({ kind: "dates", ends: ["from"] });
 
     // Forget p2 -> no suggestions left -> row is deleted completely.
     forget(home, p2.link, AT);
