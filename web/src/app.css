@@ -8300,8 +8300,8 @@ html:has(.tl-axis) {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 18px;
-  margin: 10px 0 4px;
-  padding: 6px 0;
+  /* Room as padding, not margin: the years-from line passes behind it and must not peep out in a gap. */
+  padding: 16px 0 10px;
   background: var(--paper);
   font: 400 var(--text-xs) / 1.35 var(--font-body);
   color: var(--soft);
@@ -8624,9 +8624,9 @@ html:has(.tl-axis) {
   border-radius: 3px;
 }
 
-.tl-bar-label.is-below.is-right {
-  left: auto;
-  right: 0;
+.tl-bar-label.is-below.is-wrapped {
+  flex-wrap: wrap;
+  white-space: normal;
 }
 
 .tl-it[aria-expanded="true"] .tl-bar-solid,

@@ -134,8 +134,8 @@ describe("employerRows", () => {
     const items: TimelineSpanInput[] = [
       span(10, "North Star", { kind: "employer", validFrom: null, validTo: null, confirmed: true, evidence: 1 }),
       span(20, "North Star", { kind: "employer", validFrom: null, validTo: null, confirmed: true, evidence: 1 }),
-      span(11, "Deck hand", { employers: ["North Star"], validFrom: "2011-01", validTo: "2013-06", end: "known", confirmed: true, evidence: 1 }),
-      span(21, "Harbour pilot", { employers: ["North Star"], validFrom: "2021-01", validTo: "2023-06", end: "known", confirmed: true, evidence: 1 }),
+      span(11, "Deck hand", { employers: ["North Star"], employerLinks: ["sosia:fact/10"], validFrom: "2011-01", validTo: "2013-06", end: "known", confirmed: true, evidence: 1 }),
+      span(21, "Harbour pilot", { employers: ["North Star"], employerLinks: ["sosia:fact/20"], validFrom: "2021-01", validTo: "2023-06", end: "known", confirmed: true, evidence: 1 }),
       span(30, "Independent Advisor", { employers: [], validFrom: "2015-06", validTo: "2016-06", end: "known", confirmed: true, evidence: 1 }),
       span(40, "Undated Role", { employers: ["Elderberry Trust"], validFrom: null, validTo: null, end: "unknown", confirmed: true, evidence: 1 }),
     ];
@@ -154,6 +154,34 @@ describe("employerRows", () => {
     expect(solo.countsAsEmployer).toBe(false);
     // Counts equal what is drawn: 2 dated North Star rows, excluding solo role and undated Elderberry Trust.
     expect(result.employerCount).toBe(2);
+  });
+
+  it("puts a role with the employer its id says, not the one its dates suggest", () => {
+    const north = (id: number) => span(id, "North Star", { kind: "employer", validFrom: null, validTo: null, confirmed: true, evidence: 1 });
+    const role = (id: number, name: string, from: string, to: string, of?: number) =>
+      span(id, name, { employers: ["North Star"], ...(of ? { employerLinks: [`sosia:fact/${of}`] } : {}), validFrom: from, validTo: to, end: "known", confirmed: true, evidence: 1 });
+
+    // The first North Star had two stays, the second one stay between them.
+    const result = employerRows([north(10), north(20), role(11, "Deck hand", "2005-01", "2006-01", 10), role(12, "Mate", "2015-01", "2016-01", 10), role(21, "Pilot", "2009-01", "2010-01", 20)]);
+    expect(result.rows.map((r) => [r.openLink, r.roles.map((x) => x.name)]).sort()).toEqual([
+      ["sosia:fact/10", ["Mate", "Deck hand"]],
+      ["sosia:fact/20", ["Pilot"]],
+    ]);
+
+    // Which one it was is unknown: it is not guessed, and the name is not counted a third time.
+    const unknown = employerRows([north(10), north(20), role(11, "Deck hand", "2005-01", "2006-01", 10), role(21, "Pilot", "2009-01", "2010-01", 20), role(31, "Cook", "2012-01", "2013-01")]);
+    const loose = unknown.rows.find((r) => r.roles.some((x) => x.name === "Cook"))!;
+    expect(loose.employerFact).toBeNull();
+    expect(loose.roles).toHaveLength(1);
+    expect(unknown.employerCount).toBe(2);
+  });
+
+  it("says the employer's own years where it has them, as its page does", () => {
+    const result = employerRows([
+      span(1, "Gullwing Ferries", { kind: "employer", validFrom: "2010-01", validTo: "2019-12", end: "known", confirmed: true, evidence: 1 }),
+      span(2, "Deck hand", { employers: ["Gullwing Ferries"], validFrom: "2012-01", validTo: "2013-06", end: "known", confirmed: true, evidence: 1 }),
+    ]);
+    expect([result.rows[0]!.fromIso, result.rows[0]!.toIso]).toEqual(["2010-01", "2019-12"]);
   });
 
   it("separates dated education and certifications into learned", () => {
@@ -190,6 +218,20 @@ describe("layoutRowBars", () => {
     for (const bar of layout.bars) {
       expect(bar.width).toBeGreaterThanOrEqual(BAR_MIN_PX);
     }
+  });
+
+  it("stands the newest of a row's roles on the top lane, as drawn", () => {
+    const roles: TimelineSpanInput[] = [
+      span(11, "Software developer", { validFrom: "2012-09", validTo: "2014-05", end: "known" }),
+      span(13, "Interim operations lead", { validFrom: "2017-02", validTo: "2017-08", end: "known" }),
+      span(12, "Senior software developer", { validFrom: "2014-06", validTo: "2018-02", end: "known" }),
+    ];
+    const layout = layoutRowBars(roles, win, 900, nowMs);
+    expect(layout.bars.map((b) => [b.item.name, b.lane])).toEqual([
+      ["Interim operations lead", 0],
+      ["Senior software developer", 1],
+      ["Software developer", 0],
+    ]);
   });
 
   it("draws an open-ended role as an exact 44 px start and never runs it to today", () => {

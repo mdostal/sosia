@@ -708,16 +708,14 @@ test("1440 & 390 light/dark, 320, 1100, and 200% text: zero overflow, zero cut t
         const cut: string[] = [];
         const tiny: string[] = [];
         for (const el of document.querySelectorAll("main *")) {
-          if (el.closest(".tl-table, .visually-hidden, [hidden], svg")) continue;
+          if (el.closest(".tl-table")) continue;
           const cs = getComputedStyle(el);
           if (cs.display === "none" || cs.visibility === "hidden" || cs.clip === "rect(0px, 0px, 0px, 0px)") continue;
           const r = el.getBoundingClientRect();
           if (r.width === 0 || r.height === 0) continue;
+          if (r.right > window.innerWidth + 0.5 || r.left < -0.5) cut.push(`${el.outerHTML.slice(0, 60)} (${Math.round(r.left)}..${Math.round(r.right)} > ${window.innerWidth})`);
           const directText = [...el.childNodes].filter((n) => n.nodeType === 3 && n.textContent?.trim()).map((n) => n.textContent!.trim()).join(" ");
           if (!directText) continue;
-          if (r.right > window.innerWidth + 0.5 || r.left < -0.5) {
-            cut.push(`${el.tagName}.${el.className}: "${directText.slice(0, 30)}" (${Math.round(r.left)}..${Math.round(r.right)} > ${window.innerWidth})`);
-          }
           const fs = parseFloat(cs.fontSize);
           if (fs > 0 && fs < 14) {
             tiny.push(`${el.tagName}.${el.className}: ${fs}px "${directText.slice(0, 30)}"`);
@@ -750,4 +748,100 @@ test("1440 & 390 light/dark, 320, 1100, and 200% text: zero overflow, zero cut t
   const yuPlot200 = (await chart.locator("section.yu .yu-plot-measure").first().boundingBox())!;
   expect(Math.abs(tlPlot200.x - yuPlot200.x)).toBeLessThanOrEqual(1);
   expect(Math.abs(tlPlot200.width - yuPlot200.width)).toBeLessThanOrEqual(1);
+});
+
+test("two employers of one name stay two with their own roles, and what the owner denied stands nowhere", async ({ page, serve }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const chart = await openTimeline(page, await serve("drawn-edges"));
+  const rows = chart.locator("li.tl-row-group[data-employer]");
+  await expect(rows).toHaveCount(2);
+  await expect(rows.filter({ hasText: "Harbour pilot" })).not.toContainText("Mate");
+  await expect(rows.filter({ hasText: "Deck hand" })).toContainText("Mate");
+  await expect(page.locator(".tl-say")).toContainText("2 employers with dates since 2005");
+  for (const tray of await page.locator("section.off button[aria-expanded='false']").all()) await tray.click();
+  await rows.filter({ hasText: "Deck hand" }).locator("button.tl-emp").click();
+  await expect(page.locator("#tl-opened-page")).toContainText("Mate");
+  await expect(page.locator("body")).not.toContainText("DENIED");
+  await page.getByRole("button", { name: "List" }).click();
+  await expect(page.locator("#tl-worked-list")).toContainText("Harbour pilot");
+  await expect(page.locator("body")).not.toContainText("DENIED");
+});
+
+test("no two axis labels overlap at any scale or width, also with larger text", async ({ page, serve }) => {
+  const served = await serve("drawn-timeline");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openTimeline(page, served);
+  const clashes = () =>
+    page.evaluate(() => {
+      const found: string[] = [];
+      for (const axis of document.querySelectorAll(".tl-axis-plot, .yu-axis")) {
+        const boxes = [...axis.querySelectorAll("b")]
+          .filter((b) => (b.textContent || b.getAttribute("data-label") || "") !== "")
+          .map((b) => ({ text: b.textContent || b.getAttribute("data-label"), r: b.getBoundingClientRect() }))
+          .sort((a, b) => a.r.left - b.r.left);
+        for (let i = 1; i < boxes.length; i++) if (boxes[i]!.r.left < boxes[i - 1]!.r.right - 0.5) found.push(`${boxes[i - 1]!.text} | ${boxes[i]!.text}`);
+      }
+      return found;
+    });
+  for (const size of ["100%", "200%"]) {
+    await page.evaluate((s) => (document.documentElement.style.fontSize = s), size);
+    for (const width of [1100, 1250, 1440, 2200]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const scale of ["Years", "Months", "Days"]) {
+        await page.getByRole("button", { name: scale, exact: true }).click();
+        await expect.poll(clashes, { message: `${width} ${size} ${scale}` }).toEqual([]);
+      }
+    }
+  }
+});
+
+test("the years-from line crosses no words, and resizing never replays the opened page's entry", async ({ page, serve }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const chart = await openTimeline(page, await serve("drawn-timeline"));
+  const bar = chart.locator('section.yu button.it.use[aria-label^="Orderbase"]');
+  await bar.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await bar.hover();
+  await expect(chart.locator(".years-line")).toHaveCount(1);
+  await still(page);
+  // Along the line, wherever words stand, something opaque lies between them and the line.
+  const crossed = await chart.evaluate((surface) => {
+    const line = surface.querySelector(".years-line")!.getBoundingClientRect();
+    const x = line.left + line.width / 2;
+    const bad: string[] = [];
+    const walk = document.createTreeWalker(surface, NodeFilter.SHOW_TEXT);
+    for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+      const el = node.parentElement!;
+      if (!node.textContent!.trim() || el.closest(".explain, .visually-hidden")) continue;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      for (const r of range.getClientRects()) {
+        if (x < r.left || x > r.right || r.bottom <= line.top || r.top >= line.bottom) continue;
+        let covered = false;
+        for (let up: Element | null = el; up && up !== surface; up = up.parentElement) {
+          const style = getComputedStyle(up);
+          if (style.backgroundColor !== "rgba(0, 0, 0, 0)" && style.zIndex !== "auto") covered = true;
+          else if (style.backgroundColor !== "rgba(0, 0, 0, 0)" && style.position !== "static") covered = true;
+        }
+        if (!covered) bad.push(node.textContent!.trim().slice(0, 40));
+      }
+    }
+    return bad;
+  });
+  expect(crossed).toEqual([]);
+
+  await page.mouse.move(2, 2);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await chart.locator("li.tl-row-group", { hasText: "Larkspur Maps" }).locator("button.tl-emp").click();
+  await expect(page.locator("#tl-opened-page")).toBeVisible();
+  await still(page);
+  await page.evaluate(() => {
+    const seen: string[] = [];
+    Object.assign(window, { seen });
+    document.addEventListener("animationstart", (e) => (e.target as Element).closest("#tl-opened-page") && seen.push(e.animationName));
+  });
+  for (const [width, height] of [[1440, 700], [1200, 900], [1000, 900], [1440, 900]] as const) {
+    await page.setViewportSize({ width, height });
+    await page.waitForTimeout(250);
+  }
+  expect(await page.evaluate(() => (window as unknown as { seen: string[] }).seen)).toEqual([]);
 });

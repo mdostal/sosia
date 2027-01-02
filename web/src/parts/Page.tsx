@@ -1322,7 +1322,6 @@ export function Page({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;
       if (typeof document !== "undefined" && document.querySelector(".source")) return;
-      if (e.target instanceof Element && e.target.closest("section.off")) return;
       if (activeOpenSource !== null) {
         e.preventDefault();
         e.stopPropagation();

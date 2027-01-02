@@ -38,7 +38,7 @@ import { DISPUTED, SUGGESTED } from "./waits.ts";
 
 // "first": a clean computer, the opening not seen yet. "none": no twin, the opening already seen.
 // "journey": a clean computer like "first", with a stand-in reader at an address of its own (journey.spec.ts).
-export const SCENARIOS = ["desktop", "demo", "mirror", "first", "none", "empty", "newer", "html", "models", "forty", "chat", "waiting", "waiting-mirror", "voice", "voice-none", "journey", "updated", "career", "career-full", "career-few", "career-empty-read", "career-disputed", "release-b", "release-d", "trays-empty", "trays-full", "job-cards", "job-cards-130", "auto-none", "auto-few", "auto-full", "auto-many", "auto-mirror", "auto-switch", "auto-notice", "reading", "drawn-timeline", "drawn-few"] as const;
+export const SCENARIOS = ["desktop", "demo", "mirror", "first", "none", "empty", "newer", "html", "models", "forty", "chat", "waiting", "waiting-mirror", "voice", "voice-none", "journey", "updated", "career", "career-full", "career-few", "career-empty-read", "career-disputed", "release-b", "release-d", "trays-empty", "trays-full", "job-cards", "job-cards-130", "auto-none", "auto-few", "auto-full", "auto-many", "auto-mirror", "auto-switch", "auto-notice", "reading", "drawn-timeline", "drawn-few", "drawn-edges"] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 /** Made-up skills for the "forty" scenario: 44 of them, more than the map's 40. */
 export const FORTY = [
@@ -1424,6 +1424,56 @@ if (scenario === "drawn-few") {
   addCareerEvidence({ nodeId: role.id }, { sourceKind: "document", source: `${doc.link}#line=1`, passage: "Hollowbrook: Lead builder since 2021-01." }, at);
   sayYes(db, hollow.id, { now: "2026-06-01T10:00:00.000Z" });
   sayYes(db, role.id, { now: "2026-06-01T10:00:00.000Z" });
+  db.close();
+}
+
+// "drawn-edges": two employers of one name, and what the owner said no to (rt-80).
+if (scenario === "drawn-edges") {
+  const initDb = createTwin(twinDbPath(home), "own");
+  setMeta(initDb, "owner_names", JSON.stringify(["Marlo Quill"]));
+  initDb.close();
+  const doc = addDocument(home, { name: "harbour-notes.txt", text: "Marlo Quill worked twice for a firm called North Star." });
+  const db = new DatabaseSync(twinDbPath(home));
+  const at = { db, now: "2026-06-01T09:00:00.000Z" };
+  const yes = { now: "2026-06-01T10:00:00.000Z" };
+  const passage = { sourceKind: "document" as const, source: `${doc.link}#line=1`, passage: "North Star." };
+  const no = { sourceKind: "answer" as const, source: "interview:2026-05-20", passage: "Never.", stance: "denies" as const };
+  // Added as rows of their own: upsert would make the two one.
+  const twin = () => {
+    const first = upsertCareerNode({ kind: "employer", name: `North Star ${Math.random()}`, confirmationState: "owner_confirmed" }, at);
+    db.prepare("UPDATE career_nodes SET name = 'North Star' WHERE id = ?").run(first.id);
+    addCareerEvidence({ nodeId: first.id }, passage, at);
+    sayYes(db, first.id, yes);
+    return first;
+  };
+  const older = twin(), newer = twin();
+  const role = (name: string, from: string | null, to: string | null, employer: number) => {
+    const r = upsertCareerNode({ kind: "role", name, validFrom: from, validTo: to, confirmationState: "owner_confirmed" }, at);
+    const e = linkCareerNodes({ fromId: r.id, toId: employer, relation: "role_at", confirmationState: "owner_confirmed" }, at);
+    addCareerEvidence({ nodeId: r.id }, passage, at);
+    addCareerEvidence({ edgeId: e.id }, passage, at);
+    sayYes(db, r.id, yes);
+    return r;
+  };
+  // Two stays at the first, one stay at the second between them: the dates alone would say otherwise.
+  role("Deck hand", "2005-01", "2006-01", older.id);
+  role("Mate", "2015-01", "2016-01", older.id);
+  role("Harbour pilot", "2009-01", "2010-01", newer.id);
+  for (const [kind, name, from, to] of [
+    ["role", "DENIED dated role", "2001-01", "2002-01"],
+    ["role", "DENIED undated role", null, null],
+    ["certification", "DENIED certificate", "2000-05", null],
+    ["education", "DENIED diploma", "1999", null],
+    ["skill", "DENIED tool", null, null],
+  ] as const) {
+    const node = upsertCareerNode({ kind, name, validFrom: from, validTo: to, confirmationState: "inferred" }, at);
+    addCareerEvidence({ nodeId: node.id }, no, at);
+    if (kind === "role") linkCareerNodes({ fromId: node.id, toId: older.id, relation: "role_at", confirmationState: "inferred" }, at);
+    if (kind === "skill") {
+      const pilot = upsertCareerNode({ kind: "role", name: "Harbour pilot", confirmationState: "owner_confirmed" }, at);
+      linkCareerNodes({ fromId: pilot.id, toId: node.id, relation: "uses_skill", confirmationState: "inferred" }, at);
+    }
+  }
   db.close();
 }
 

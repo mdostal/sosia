@@ -662,6 +662,57 @@ describe("the drawn timeline (rt-80)", () => {
     expect(within(larkspurRow).queryByRole("article")).toBeNull();
   });
 
+  it("asks each of two employers of one name for its roles, and guesses nothing from the dates", async () => {
+    const yes = { confirmed: true, confirmation: "owner_confirmed", evidence: 1 };
+    const role = (id: number, name: string, from: string, to: string) => fact(id, name, { kind: "role", employers: ["North Star"], validFrom: from, validTo: to, end: "known", ...yes });
+    const opened = (id: number, roles: number[]): Opened => ({
+      fact: { id, link: `sosia:fact/${id}`, kind: "employer", name: "North Star", from: null, to: null, state: "yes", takenIn: false },
+      groups: [{ kind: "roles", lines: roles.map((r) => ({ name: "r", link: `sosia:fact/${r}`, state: "yes", takenIn: false, from: null, to: null, sources: [] })) }],
+      numbered: [],
+      held: 0,
+    });
+    show(
+      careerRoutes({
+        "/api/facts": (url) => {
+          const kind = url.searchParams.get("kind");
+          if (kind === "employer") return { body: { items: [fact(601, "North Star", { kind: "employer", ...yes }), fact(602, "North Star", { kind: "employer", ...yes })], next: null } };
+          if (kind === "role") return { body: { items: [role(611, "Deck hand", "2005-01", "2006-01"), role(612, "Mate", "2015-01", "2016-01"), role(621, "Pilot", "2009-01", "2010-01")], next: null } };
+          return { body: { items: [], next: null } };
+        },
+        "/api/opened/601": { body: opened(601, [611, 612]) },
+        "/api/opened/602": { body: opened(602, [621]) },
+      }),
+    );
+    const drawn = await chart();
+    const row = (id: number) => drawn.querySelector<HTMLElement>(`li[data-employer="sosia:fact/${id}"]`)!;
+    expect(row(601).dataset.works!.split(" ").sort()).toEqual(["sosia:fact/601", "sosia:fact/611", "sosia:fact/612"]);
+    expect(row(602).dataset.works!.split(" ").sort()).toEqual(["sosia:fact/602", "sosia:fact/621"]);
+    expect(screen.getByText(/2 employers with dates since 2005/)).toBeTruthy();
+  });
+
+  it("dates a lone role whose name stands beside or below its bar", async () => {
+    show(careerRoutes());
+    const drawn = await chart();
+    const label = drawn.querySelector<HTMLElement>('[data-work="sosia:fact/116"] .tl-bar-label')!;
+    expect(label.classList.contains("is-in")).toBe(false);
+    expect(label.textContent).toContain("Apr 2016 to Feb 2018");
+  });
+
+  it("closes the opened page on Escape when the focus is in a tray that has nothing to close", async () => {
+    const user = userEvent.setup();
+    show(
+      careerRoutes({
+        "/api/spans": { body: { rows: [], held: 0, undrawn: 0, trays: { undated: [{ link: "sosia:fact/700", kind: "role", name: "Volunteer", reason: "no_dates" }], untied: [], projectsFromRepositories: [] } } },
+      }),
+    );
+    const drawn = await chart();
+    const row = within(drawn).getByRole("heading", { level: 3, name: /Larkspur Maps/ }).closest<HTMLElement>("li.tl-row-group")!;
+    await user.click(within(row).getByRole("button", { name: /^Larkspur Maps/ }));
+    await within(row).findByRole("article", { name: /Larkspur Maps/ });
+    fireEvent.keyDown(screen.getByRole("button", { name: /Work without dates/ }), { key: "Escape" });
+    expect(within(row).queryByRole("article")).toBeNull();
+  });
+
   it("leaves out denied and held-state facts, matches skills by work id only (one row span for project/employer skills), and never labels a solo role as at itself", async () => {
     const empMulti = fact(300, "MultiRole Co", { kind: "employer", confirmed: true, confirmation: "owner_confirmed", evidence: 1 });
     const mr1 = fact(301, "Junior engineer", { kind: "role", employers: ["MultiRole Co"], validFrom: "2013-01", validTo: "2014-06", end: "known", confirmed: true, confirmation: "owner_confirmed", evidence: 1 });

@@ -185,7 +185,21 @@ export function employerRows<T extends TimelineSpanInput>(
 
   const learned: T[] = [];
   const undated: T[] = [];
-  const pendingByNorm = new Map<string, Array<{ item: T; displayName: string; target: "roles" | "projects" }>>();
+
+  /**
+   * The row of an employer a role or project names. Where two employers have that
+   * name, only the id says which: never the dates. Unknown stands by itself.
+   */
+  const rowOfEmployer = (item: T, empName: string): Bucket => {
+    const norm = empName.toLowerCase();
+    if (Boolean(item.free) || isFreelanceName(empName)) {
+      return ensureBucket("free", "Freelance", true, false, employersByNorm.get("freelance")?.[0] ?? null);
+    }
+    const named = employersByNorm.get(norm) ?? [];
+    const fact = named.length === 1 ? named[0]! : named.find((e) => item.employerLinks?.includes(e.link));
+    if (fact) return ensureBucket(`emp:${fact.link}`, fact.name, false, true, fact);
+    return ensureBucket(`emp-name:${norm}`, named[0]?.name ?? empName, false, named.length === 0, null);
+  };
 
   for (const item of active) {
     if (item.kind === "employer") continue;
@@ -203,133 +217,17 @@ export function employerRows<T extends TimelineSpanInput>(
       continue;
     }
 
-    if (item.kind === "role") {
-      if (empList.length === 1) {
-        const empName = empList[0]!;
-        const norm = empName.toLowerCase();
-        const free = Boolean(item.free) || isFreelanceName(empName);
-        if (free) {
-          ensureBucket("free", "Freelance", true, false, employersByNorm.get("freelance")?.[0] ?? null).roles.push(item);
-        } else {
-          const empFacts = employersByNorm.get(norm) ?? [];
-          if (empFacts.length <= 1) {
-            const empFact = empFacts[0] ?? null;
-            const key = empFact ? `emp:${empFact.link}` : `emp-name:${norm}`;
-            ensureBucket(key, empFact?.name ?? empName, false, true, empFact).roles.push(item);
-          } else {
-            const list = pendingByNorm.get(norm) ?? [];
-            list.push({ item, displayName: empName, target: "roles" });
-            pendingByNorm.set(norm, list);
-          }
-        }
-      } else {
-        const free = Boolean(item.free) || isFreelanceName(item.name);
-        if (free) {
-          ensureBucket("free", "Freelance", true, false, employersByNorm.get("freelance")?.[0] ?? null).roles.push(item);
-        } else if (parseWhen(item.validFrom)) {
-          // A role without an employer stands in its own row and is not counted as an employer.
-          ensureBucket(`solo:${item.link}`, item.name, false, false, null).roles.push(item);
-        } else {
-          undated.push(item);
-        }
-      }
-      continue;
-    }
-
-    if (item.kind === "project") {
-      if (empList.length === 1) {
-        const empName = empList[0]!;
-        const norm = empName.toLowerCase();
-        const free = Boolean(item.free) || isFreelanceName(empName);
-        if (free) {
-          ensureBucket("free", "Freelance", true, false, employersByNorm.get("freelance")?.[0] ?? null).projects.push(item);
-        } else {
-          const empFacts = employersByNorm.get(norm) ?? [];
-          if (empFacts.length <= 1) {
-            const empFact = empFacts[0] ?? null;
-            const key = empFact ? `emp:${empFact.link}` : `emp-name:${norm}`;
-            ensureBucket(key, empFact?.name ?? empName, false, true, empFact).projects.push(item);
-          } else {
-            const list = pendingByNorm.get(norm) ?? [];
-            list.push({ item, displayName: empName, target: "projects" });
-            pendingByNorm.set(norm, list);
-          }
-        }
-      } else if (parseWhen(item.validFrom)) {
-        ensureBucket(`solo:${item.link}`, item.name, false, false, null).projects.push(item);
-      } else {
-        undated.push(item);
-      }
-    }
-  }
-
-  // Assign roles/projects when multiple distinct employer facts share the same name.
-  for (const [norm, pending] of pendingByNorm) {
-    const empFacts = employersByNorm.get(norm)!;
-    const empByLink = new Map(empFacts.map((e) => [e.link, e]));
-    const unassigned: typeof pending = [];
-
-    for (const entry of pending) {
-      const explicitLink = entry.item.employerLinks?.find((l) => empByLink.has(l));
-      if (explicitLink) {
-        const ef = empByLink.get(explicitLink)!;
-        const b = ensureBucket(`emp:${ef.link}`, ef.name, false, true, ef);
-        b[entry.target].push(entry.item);
-        continue;
-      }
-      // If employer facts carry their own dates, match by overlapping or closest start date.
-      const datedEmps = empFacts.filter((ef) => parseWhen(ef.validFrom) !== null);
-      const itemStart = parseWhen(entry.item.validFrom)?.t ?? null;
-      if (datedEmps.length === empFacts.length && itemStart !== null) {
-        let best = empFacts[0]!;
-        let bestDist = Infinity;
-        for (const ef of empFacts) {
-          const efStart = parseWhen(ef.validFrom)!.t;
-          const efEnd = ef.end === "ongoing" ? Number.MAX_SAFE_INTEGER : parseEnd(ef.validTo) ?? efStart + 365 * 86_400_000;
-          const dist = itemStart >= efStart && itemStart < efEnd ? 0 : Math.min(Math.abs(itemStart - efStart), Math.abs(itemStart - efEnd));
-          if (dist < bestDist) {
-            bestDist = dist;
-            best = ef;
-          }
-        }
-        const b = ensureBucket(`emp:${best.link}`, best.name, false, true, best);
-        b[entry.target].push(entry.item);
-        continue;
-      }
-      unassigned.push(entry);
-    }
-
-    if (unassigned.length > 0) {
-      // Group remaining dated items into disjoint time stays (earliest first) and distribute across the same-name employer facts.
-      const datedEntries = unassigned
-        .filter((e) => parseWhen(e.item.validFrom) !== null)
-        .sort((a, b) => (parseWhen(a.item.validFrom)!.t - parseWhen(b.item.validFrom)!.t) || linkNum(a.item.link) - linkNum(b.item.link));
-      const undatedEntries = unassigned.filter((e) => parseWhen(e.item.validFrom) === null);
-
-      const stays: Array<{ endMs: number; entries: typeof pending }> = [];
-      for (const entry of datedEntries) {
-        const s = parseWhen(entry.item.validFrom)!.t;
-        const e = entry.item.end === "ongoing" ? Number.MAX_SAFE_INTEGER : parseEnd(entry.item.validTo) ?? s + 30 * 86_400_000;
-        const prev = stays.at(-1);
-        if (prev && s <= prev.endMs) {
-          prev.entries.push(entry);
-          prev.endMs = Math.max(prev.endMs, e);
-        } else {
-          stays.push({ endMs: e, entries: [entry] });
-        }
-      }
-
-      stays.forEach((stay, stayIdx) => {
-        const ef = empFacts[Math.min(stayIdx, empFacts.length - 1)]!;
-        const b = ensureBucket(`emp:${ef.link}`, ef.name, false, true, ef);
-        for (const entry of stay.entries) b[entry.target].push(entry.item);
-      });
-
-      for (const entry of undatedEntries) {
-        const ef = empFacts[0]!;
-        const b = ensureBucket(`emp:${ef.link}`, ef.name, false, true, ef);
-        b[entry.target].push(entry.item);
-      }
+    if (item.kind !== "role" && item.kind !== "project") continue;
+    const target = item.kind === "role" ? "roles" : "projects";
+    if (empList.length === 1) {
+      rowOfEmployer(item, empList[0]!)[target].push(item);
+    } else if (item.kind === "role" && (Boolean(item.free) || isFreelanceName(item.name))) {
+      ensureBucket("free", "Freelance", true, false, employersByNorm.get("freelance")?.[0] ?? null).roles.push(item);
+    } else if (parseWhen(item.validFrom)) {
+      // A role without an employer stands in its own row and is not counted as an employer.
+      ensureBucket(`solo:${item.link}`, item.name, false, false, null)[target].push(item);
+    } else {
+      undated.push(item);
     }
   }
 
@@ -380,7 +278,14 @@ export function employerRows<T extends TimelineSpanInput>(
 
     let endMs: number | null = null;
     let toIso: string | null = null;
-    if (ongoing) {
+    const own = b.employerFact;
+    if (own && (own.validFrom || own.validTo)) {
+      // Its own years where it has them: the row says what its page says.
+      fromIso = own.validFrom;
+      toIso = own.end === "ongoing" ? "going" : own.validTo;
+      endMs = parseEnd(own.validTo);
+      earliestMs = parseWhen(own.validFrom)?.t ?? earliestMs;
+    } else if (ongoing) {
       toIso = "going";
     } else {
       const hasOpenEnd = basis.some((x) => x.validFrom && !x.validTo && x.end !== "ongoing");
@@ -593,7 +498,8 @@ export function layoutRowBars<T extends TimelineSpanInput>(
     });
   }
 
-  candidates.sort((a, b) => a.startMs - b.startMs || b.width - a.width || a.item.name.localeCompare(b.item.name, "en"));
+  // Newest first: it takes the top lane, as the drawing and the list have it.
+  candidates.sort((a, b) => b.startMs - a.startMs || b.width - a.width || a.item.name.localeCompare(b.item.name, "en"));
 
   const lanesState: Array<Array<{ startMs: number; endMs: number; left: number; right: number; footLeft: number; footRight: number }>> = [];
   const bars: LaidBar<T>[] = candidates.map((c) => {

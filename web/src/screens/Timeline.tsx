@@ -205,6 +205,37 @@ function factToPiece(fact: FactRow, row?: EmployerRow<FactRow>, nowMs = Date.now
   };
 }
 
+/**
+ * /api/facts names employers without their ids. Where two have one name, each is
+ * asked what stands under it, so no role is put with one by a guess.
+ */
+async function withEmployerLinks(facts: FactRow[]): Promise<Array<FactRow & { employerLinks?: string[] }>> {
+  const named = new Map<string, FactRow[]>();
+  for (const f of facts) {
+    if (f.kind !== "employer") continue;
+    const key = f.name.trim().toLowerCase();
+    named.set(key, [...(named.get(key) ?? []), f]);
+  }
+  const twins = [...named.values()].filter((list) => list.length > 1).flat();
+  if (twins.length === 0) return facts;
+  const linksOf = new Map<string, string[]>();
+  await Promise.all(
+    twins.map(async (employer) => {
+      try {
+        const page = await getOpened(factIdFromLink(employer.link)!);
+        for (const group of page.groups) {
+          if (group.kind !== "roles" && group.kind !== "projects") continue;
+          for (const line of group.lines) linksOf.set(line.link, [...(linksOf.get(line.link) ?? []), employer.link]);
+        }
+      } catch {
+        // Which employer it was stays unknown: its roles stand by themselves.
+      }
+    }),
+  );
+  // Under both is unknown too.
+  return facts.map((f) => (linksOf.get(f.link)?.length === 1 ? { ...f, employerLinks: linksOf.get(f.link) } : f));
+}
+
 function setPx(el: HTMLElement | SVGSVGElement | null, box: { left?: number; top?: number; width?: number; height?: number }): void {
   if (!el) return;
   if (box.left !== undefined) el.style.left = `${box.left.toFixed(1)}px`;
@@ -414,6 +445,8 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
         const extra = t as Theme & { answer?: string; state?: string };
         return extra.answer !== "denied by the owner" && extra.answer !== "withdrawn" && extra.state !== "held";
       });
+      const facts = await withEmployerLinks(did.flat().filter((f) => !isExcludedFact(f)));
+      if (!mounted.current || loadSeq.current !== seq) return;
       const isTied = tiedCheck(spansRes);
       setSpansLoaded(spansRes);
       setShown((current) => {
@@ -428,7 +461,7 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
           .map((t) => t.link);
         return [...kept, ...more];
       });
-      setLoaded({ state: "ready", twin, themes, did: did.flat().filter((f) => !isExcludedFact(f)) });
+      setLoaded({ state: "ready", twin, themes, did: facts });
     } catch (error: unknown) {
       if (!mounted.current || loadSeq.current !== seq) return;
       if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
@@ -1244,7 +1277,11 @@ function Chart(props: ChartProps) {
       const hasMark = Boolean(SURE[barState].shape);
       const visualWidth = geom.bPx - geom.aPx;
       const isSoloDup = Boolean(row && row.key.startsWith("solo:") && row.name === item.name);
-      const nameText = isSoloDup ? "" : item.name;
+      // School and a certificate say whose they are, as drawn.
+      const who = !row && (piece.kind === "certificate" || piece.kind === "school") ? piece.who : null;
+      const nameText = isSoloDup ? "" : who ? `${item.name}, ${who}` : item.name;
+      // A lone role's years stand under the employer: its name inside the bar needs none.
+      const lone = Boolean(row && row.datedItems.length === 1);
       const isPastCert = isPastCertification(item, nowMs);
       let extraText = "";
       if (geom.isOpenEnd) {
@@ -1252,7 +1289,7 @@ function Chart(props: ChartProps) {
       } else if (geom.isPoint) {
         const whenPart = item.validFrom ? shortDate(item.validFrom) : "";
         extraText = isPastCert && item.validTo ? `${whenPart}, ran out ${shortDate(item.validTo)}` : whenPart;
-      } else if (row && row.datedItems.length > 1) {
+      } else {
         extraText = spanLabel(item.validFrom, item.validTo, geom.isOngoing ? "ongoing" : null);
       }
 
@@ -1263,14 +1300,14 @@ function Chart(props: ChartProps) {
 
       let placement: "in" | "beside" | "below";
       let showExtra: boolean;
-      if (!geom.isPoint && !geom.isOpenEnd && (nameText === "" || visualWidth >= fullPx)) {
+      if (!geom.isPoint && !geom.isOpenEnd && (nameText === "" || (!lone && visualWidth >= fullPx))) {
         placement = "in";
         showExtra = Boolean(extraText);
       } else if (!geom.isPoint && !geom.isOpenEnd && visualWidth >= namePx) {
         placement = "in";
         showExtra = false;
       } else {
-        const besideOffset = geom.isPoint ? 22 : Math.max(geom.isOpenEnd ? OPEN_END_PX : 12, visualWidth) + 8;
+        const besideOffset = geom.isPoint ? Math.max(22, visualWidth + 8) : Math.max(geom.isOpenEnd ? OPEN_END_PX : 12, visualWidth) + 8;
         const needed = showExtraCheck(namePx, extraPx, fullPx);
         if (geom.aPx + besideOffset + needed <= plotWidth + GUT_PX - 6) {
           placement = "beside";
@@ -1281,14 +1318,18 @@ function Chart(props: ChartProps) {
         }
       }
 
-      const besideOffset = geom.isPoint ? 22 : Math.max(geom.isOpenEnd ? OPEN_END_PX : 12, visualWidth) + 8;
+      const besideOffset = geom.isPoint ? Math.max(22, visualWidth + 8) : Math.max(geom.isOpenEnd ? OPEN_END_PX : 12, visualWidth) + 8;
       const usedLabelPx = showExtra ? fullPx : namePx;
-      const footLeft = geom.aPx;
+      // A name below its bar starts with it, and moves left only as far as it must to end inside the screen.
+      const belowMax = plotWidth + GUT_PX - 8;
+      const belowLeft = Math.max(-geom.aPx, Math.min(0, belowMax - geom.aPx - usedLabelPx));
+      const belowLines = Math.max(1, Math.ceil(usedLabelPx / Math.max(1, belowMax)));
+      const footLeft = placement === "below" ? geom.aPx + belowLeft : geom.aPx;
       const footRight =
         placement === "beside"
           ? geom.aPx + besideOffset + usedLabelPx
           : placement === "below"
-            ? Math.max(geom.bPx, geom.aPx + Math.min(260, usedLabelPx))
+            ? Math.max(geom.bPx, footLeft + Math.min(belowMax, usedLabelPx))
             : geom.bPx;
 
       return {
@@ -1302,6 +1343,9 @@ function Chart(props: ChartProps) {
         placement,
         besideOffset,
         usedLabelPx,
+        belowLeft,
+        belowMax,
+        belowLines,
         footLeft,
         footRight,
       };
@@ -1701,12 +1745,12 @@ function Chart(props: ChartProps) {
     const isOpen = activePageLink === bar.item.link;
     const visualWidth = bar.bPx - bar.aPx;
     const topPx = laneTops ? laneTops[bar.lane]! : bar.lane * 50;
-    const heightPx = m.placement === "below" ? BAR_HEIGHT_PX + 22 : BAR_HEIGHT_PX + 2;
-    const nearRight = m.placement === "below" && bar.left + Math.min(260, m.usedLabelPx) > plotWidth + 32;
+    const heightPx = m.placement === "below" ? BAR_HEIGHT_PX + 2 + belowLinePx(rem) * m.belowLines : BAR_HEIGHT_PX + 2;
     const btnWidth =
       m.placement === "beside"
         ? Math.max(bar.width, m.besideOffset + m.usedLabelPx)
         : Math.max(bar.width, m.placement === "in" ? bar.width : Math.min(visualWidth, plotWidth - bar.left));
+    const wraps = m.placement === "below" && m.belowLines > 1;
     const visibleLabel = [m.nameText, m.showExtra ? m.extraText : ""].filter(Boolean).join(" ");
 
     return (
@@ -1773,8 +1817,12 @@ function Chart(props: ChartProps) {
         </span>
         {(m.hasMark || m.nameText || (m.showExtra && m.extraText)) && (
           <span
-            className={`tl-bar-label${m.placement === "in" ? " is-in" : m.placement === "beside" ? " is-beside" : " is-below"}${nearRight ? " is-right" : ""}`}
-            ref={m.placement === "beside" ? (el) => setPx(el, { left: m.besideOffset }) : undefined}
+            className={`tl-bar-label${m.placement === "in" ? " is-in" : m.placement === "beside" ? " is-beside" : " is-below"}${wraps ? " is-wrapped" : ""}`}
+            ref={(el) => {
+              if (!el) return;
+              el.style.left = m.placement === "beside" ? `${m.besideOffset}px` : m.placement === "below" ? `${m.belowLeft.toFixed(1)}px` : "";
+              el.style.width = wraps ? `${m.belowMax.toFixed(1)}px` : "";
+            }}
           >
             {m.hasMark && <SureMark state={m.barState} alone quiet />}
             {m.nameText && <span>{m.nameText}</span>}
@@ -1791,7 +1839,7 @@ function Chart(props: ChartProps) {
     for (const bar of bars) {
       const m = barTextLayout(bar.item, bar, row);
       if (m.placement === "below") {
-        laneHeights[bar.lane] = Math.max(laneHeights[bar.lane]!, BAR_HEIGHT_PX + 28);
+        laneHeights[bar.lane] = Math.max(laneHeights[bar.lane]!, BAR_HEIGHT_PX + 8 + belowLinePx(rem) * m.belowLines);
       }
     }
     const laneTops: number[] = [];
@@ -2215,6 +2263,9 @@ function Chart(props: ChartProps) {
     </>
   );
 }
+
+/** One line of a name under its bar: var(--text-xs) at 1.25, with the step the text size takes. */
+const belowLinePx = (rem: number) => Math.ceil(rem * 1.25);
 
 function showExtraCheck(namePx: number, extraPx: number, fullPx: number): number {
   return extraPx > 0 ? fullPx : namePx;
