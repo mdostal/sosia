@@ -16,7 +16,7 @@ import {
 } from "react";
 
 import type { PieceState, Place, Question } from "../api.ts";
-import { openOnTimelineHref } from "../route.ts";
+import { addForHref, openOnTimelineHref } from "../route.ts";
 import {
   CARD_WORDS,
   closeVersionsWords,
@@ -36,6 +36,7 @@ import {
 import { formatDates } from "./dates.ts";
 import { emptyWords, flattenOpenedLines, headOf, mapSureState, type TieWords } from "./head-words.ts";
 import { SureMark, ToldMark } from "./Marks.tsx";
+import { Question as QuestionBlock } from "./Question.tsx";
 import { SURE, type SureState, tieWords } from "./states.ts";
 
 // Structurally identical to rt-78's `web/src/api/opened.ts` so opened pages drop in directly.
@@ -240,6 +241,16 @@ export interface PageProps {
   className?: string;
   /** Show in-page jump buttons when total lines >= this threshold (Brief E: 25). */
   jumpThreshold?: number;
+  /** On a certificate (rt-104): whether the certificate itself is on file. Ends "Where it is written". */
+  certificate?: CertificatePaper & { onAnswered?: () => void };
+}
+
+/** The certificate itself: a free paper opened at its line, a held one (nothing of it shown), or not on file. */
+export interface CertificatePaper {
+  name: string;
+  paper: Place | null;
+  paperHeld: boolean;
+  ownWord: boolean;
 }
 
 const LASTING = new Set<GroupKind>(["roles", "employers", "projects", "clients"]);
@@ -425,6 +436,7 @@ export function Page({
   onOpenSource,
   className = "",
   jumpThreshold = 25,
+  certificate,
 }: PageProps) {
   const uid = useId();
   const isOpenedMode = opened !== undefined || state !== undefined;
@@ -673,6 +685,14 @@ export function Page({
       topConflict: conflictOnTop,
     };
   }, [effectiveCanAnswer, headTitle, isOpenedMode, opened, pageState, propGroups, propSources, title]);
+
+  // After a certificate's version is chosen the page comes back with the new name: the focus lands on it (rt-104).
+  const answeredRef = useRef(false);
+  useEffect(() => {
+    if (!answeredRef.current || pageState !== "ready" || topConflict) return;
+    answeredRef.current = false;
+    localHeadingRef.current?.focus({ preventScroll: true });
+  }, [pageState, topConflict]);
 
   const Heading = headingLevel === 2 ? "h2" : headingLevel === 3 ? "h3" : "h4";
   const SectionHeading = headingLevel === 2 ? "h3" : headingLevel === 3 ? "h4" : "h5";
@@ -1284,6 +1304,39 @@ export function Page({
 
   const empty = isOpenedMode && pageState === "ready" && opened ? emptyWords(opened, Boolean(topConflict)) : null;
   const showMargin = pageState === "ready" && sources.length > 0;
+  // The last line of "Where it is written" on a certificate. Add it opens Add with the certificate named; it changes nothing by itself.
+  const certificateLine = certificate && isOpenedMode && (
+    <p className="pg-cert-paper">
+      {certificate.paper ? (
+        <>
+          The certificate itself:{" "}
+          {onOpenSource ? (
+            <button type="button" className="lk mo-press" onClick={(e) => onOpenSource(certificate.paper!.link, e.currentTarget)}>
+              {certificate.paper.name ?? "open it"}
+            </button>
+          ) : (
+            certificate.paper.name
+          )}
+        </>
+      ) : certificate.paperHeld ? (
+        <>
+          <SureMark state="held" alone quiet /> <span>The certificate itself is on file, held, not shown.</span>
+        </>
+      ) : (
+        <>
+          {certificate.ownWord ? "Only your own word. " : ""}The certificate itself is not on file.
+          {effectiveCanAnswer && (
+            <>
+              {" "}
+              <a className="lk mo-press" href={addForHref(certificate.name)}>
+                Add it<span className="visually-hidden">, {certificate.name}</span>
+              </a>
+            </>
+          )}
+        </>
+      )}
+    </p>
+  );
   // A page with no lines has nothing for its sources to stand beside: one column, and no line drawn across to them.
   const oneColumn = !showMargin || (isOpenedMode && groups.length === 0);
 
@@ -1381,6 +1434,19 @@ export function Page({
           <SectionHeading id={`${uid}-conflict-h`} className="pg-conflict-h">
             {topConflict.kind === "source_no" ? SURE.disagree.word : CARD_WORDS.whichOne}
           </SectionHeading>
+          {certificate?.onAnswered && effectiveCanAnswer && topConflict.kind === "version" ? (
+            <QuestionBlock
+              key={topConflict.question}
+              question={topConflict}
+              lineName={certificate.name}
+              onOpenSource={onOpenSource}
+              onAnswered={(_reply, choice) => {
+                if (choice === "later" || choice === "unknown") return;
+                answeredRef.current = true;
+                certificate.onAnswered?.();
+              }}
+            />
+          ) : (
           <div className="pg-sides">
             {topConflict.choices
               .filter((choice) => choice.choice !== "other" || choice.sources.length > 0)
@@ -1414,6 +1480,7 @@ export function Page({
                 </div>
               ))}
           </div>
+          )}
         </section>
       )}
 
@@ -1501,6 +1568,7 @@ export function Page({
                   <SureMark state="held" alone quiet /> <span>{heldPiecesCount(heldCount)}</span>
                 </p>
               )}
+              {!showMargin && certificateLine}
             </div>
 
             {showMargin && (
@@ -1542,6 +1610,7 @@ export function Page({
                       <SureMark state="held" alone quiet /> <span>{heldPiecesCount(heldCount)}</span>
                     </p>
                   )}
+                  {certificateLine}
                 </section>
               </>
             )}

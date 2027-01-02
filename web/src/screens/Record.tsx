@@ -590,9 +590,9 @@ function usePages<T>(route: string, params: Record<string, string | number | und
   const [attempt, setAttempt] = useState(0);
   const key = JSON.stringify(params);
   const load = useCallback(
-    (after?: string) => {
+    (after?: string, quiet = false) => {
       let live = true;
-      if (!after) setRows({ state: "loading" });
+      if (!after && !quiet) setRows({ state: "loading" });
       const gathered: T[] = [];
       const step = (cursor?: string): void => {
         get<PageData<T>>(route, { ...(JSON.parse(key) as Record<string, string | number | undefined>), limit: 50, after: cursor })
@@ -613,7 +613,9 @@ function usePages<T>(route: string, params: Record<string, string | number | und
   );
   useEffect(() => load(), [load, attempt]);
   const retry = useCallback(() => setAttempt((v) => v + 1), []);
-  return { rows, retry, more: rows.state === "ready" && rows.next && !all ? () => load(rows.next!) : null };
+  /** Reads the first page again and keeps the list on screen meanwhile. */
+  const refresh = useCallback(() => void load(undefined, true), [load]);
+  return { rows, retry, refresh, more: rows.state === "ready" && rows.next && !all ? () => load(rows.next!) : null };
 }
 
 type Sorted = { key: SortKey; up: boolean } | null;
@@ -632,7 +634,7 @@ function View({ view, hidden, onOpenSource, failed, ...tools }: { view: ViewId; 
   if (view === "jobs") return <CareerTab tab="jobs" onOpenSource={onOpenSource} failed={failed} {...tools} />;
   if (view === "projects") return <CareerTab tab="projects" onOpenSource={onOpenSource} failed={failed} {...tools} />;
   if (view === "technologies") return <CareerTab tab="technologies" onOpenSource={onOpenSource} failed={failed} {...tools} />;
-  if (view === "certificates") return <Facts kind="certification" label="Certificates" onOpen={onOpenSource} failed={failed} {...tools} />;
+  if (view === "certificates") return <CareerTab tab="certificates" onOpenSource={onOpenSource} failed={failed} {...tools} />;
   if (view === "other") return <Facts kind={OTHER_KINDS.join(",")} label="Other facts" showKind onOpen={onOpenSource} failed={failed} {...tools} />;
   if (view === "facts") return <Facts label="All facts" showKind onOpen={onOpenSource} failed={failed} {...tools} />;
   if (view === "evidence") return <Evidence held={false} onOpen={onOpenSource} failed={failed} />;
@@ -871,13 +873,118 @@ function EmptyFilter({ noun, only, onClear }: { noun: string; only: OnlyFilter[]
   );
 }
 
-type CareerTabKind = "jobs" | "projects" | "technologies";
+type CareerTabKind = "jobs" | "projects" | "technologies" | "certificates";
 
 const CAREER_META: Record<CareerTabKind, { title: string; noun: string; params: Record<string, string | undefined>; colCount: number }> = {
   jobs: { title: "Jobs", noun: "jobs", params: { group: "jobs" }, colCount: 6 },
   projects: { title: "Projects", noun: "projects", params: { kind: "project", order: "name" }, colCount: 6 },
   technologies: { title: "Technologies", noun: "technologies", params: { kind: TECH_KINDS, order: "name" }, colCount: 5 },
+  certificates: { title: "Certificates", noun: "certificates", params: { kind: "certification", order: "name" }, colCount: 6 },
 };
+
+/** Who gave a certificate, or null when not on file. */
+const giverOf = (fact: FactRow): string | null => fact.issuer ?? fact.certificate?.issuer ?? null;
+
+/** A giver with this many certificates or more gets a group on the Certificates tab (rt-104). */
+const GROUP_AT = 3;
+const CLOSED_GIVERS = "sosia.record.closedGivers";
+
+type GiverGroup = { key: string; giver: string; items: FactRow[] };
+
+/** Certificates of a giver with three or more form a group, in the order the list has them; the rest stand alone. */
+export function groupByGiver(items: readonly FactRow[]): { groups: GiverGroup[]; alone: FactRow[] } {
+  const keyOf = (fact: FactRow) => giverOf(fact)?.trim().toLocaleLowerCase("en") || null;
+  const counts = new Map<string, number>();
+  for (const fact of items) {
+    const key = keyOf(fact);
+    if (key) counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  const groups = new Map<string, GiverGroup>();
+  const alone: FactRow[] = [];
+  for (const fact of items) {
+    const key = keyOf(fact);
+    if (!key || (counts.get(key) ?? 0) < GROUP_AT) {
+      alone.push(fact);
+      continue;
+    }
+    const group = groups.get(key) ?? { key, giver: giverOf(fact)!.trim(), items: [] };
+    group.items.push(fact);
+    groups.set(key, group);
+  }
+  return { groups: [...groups.values()], alone };
+}
+
+/** Groups start open. A closed one stays closed for the visit (this tab's sessionStorage). */
+function useClosedGivers(): [ReadonlySet<string>, (key: string) => void] {
+  const [closed, setClosed] = useState<ReadonlySet<string>>(() => {
+    try {
+      const saved: unknown = JSON.parse(sessionStorage.getItem(CLOSED_GIVERS) ?? "[]");
+      return new Set(Array.isArray(saved) ? saved.filter((k): k is string => typeof k === "string") : []);
+    } catch {
+      return new Set();
+    }
+  });
+  const toggle = useCallback((key: string) => {
+    setClosed((before) => {
+      const next = new Set(before);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      try {
+        sessionStorage.setItem(CLOSED_GIVERS, JSON.stringify([...next]));
+      } catch {
+        // Without storage the group still opens and closes; it is only not kept.
+      }
+      return next;
+    });
+  }, []);
+  return [closed, toggle];
+}
+
+/** "4 or 5", or "3, 4 or 5". */
+const versionsSaid = (versions: readonly string[]) =>
+  versions.length < 2 ? (versions[0] ?? "") : `${versions.slice(0, -1).join(", ")} or ${versions[versions.length - 1]}`;
+
+/** The Version cell: the version in the name, "which one?" when the sources disagree, or not on file. */
+function VersionWords({ fact, onAsk }: { fact: FactRow; onAsk: (el: HTMLElement) => void }) {
+  if (fact.versions && fact.versions.length > 1) {
+    return (
+      <button type="button" className="lk rec-version-unsure mo-press" onClick={(e) => onAsk(e.currentTarget)}>
+        Version {versionsSaid(fact.versions)}: which one?<span className="visually-hidden">, {fact.name}</span>
+      </button>
+    );
+  }
+  return <>{fact.version ? `Version ${fact.version}` : "Not on file"}</>;
+}
+
+function GroupChevron() {
+  return (
+    <svg className="ic" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M9 5l7 7-7 7" />
+    </svg>
+  );
+}
+
+/** A group's head: the giver and how many certificates, read as "Ledgerline, 3 certificates". */
+function GroupName({ group }: { group: GiverGroup }) {
+  return (
+    <>
+      <span className="rec-group-left">
+        <GroupChevron />
+        <span className="rec-group-name">{group.giver}</span>
+      </span>
+      <span className="rec-group-count">
+        <span className="visually-hidden">, </span>
+        {group.items.length} certificates
+      </span>
+    </>
+  );
+}
+
+/** A soft note under a certificate whose paper is not on file. A held paper is on file, so it gets none. */
+function NoPaperNote({ fact }: { fact: FactRow }) {
+  if (fact.paper || fact.paperHeld) return null;
+  return <span className="rec-no-paper-note">The certificate itself is not on file</span>;
+}
 
 function CareerTab({
   tab,
@@ -895,7 +1002,8 @@ function CareerTab({
   const meta = CAREER_META[tab];
   const onlyParam = formatOnly(only) ?? undefined;
   const params = useMemo(() => ({ ...meta.params, ...(onlyParam ? { only: onlyParam } : {}) }), [meta.params, onlyParam]);
-  const { rows, retry, more } = usePages<FactRow>("/api/facts", params, failed, sorted !== null);
+  const { rows, retry, refresh, more } = usePages<FactRow>("/api/facts", params, failed, sorted !== null);
+  const [closedGivers, toggleGiver] = useClosedGivers();
 
   // Focus management for Show more (moves focus to row 51, i.e., first newly revealed row).
   const focusIndexRef = useRef<number | null>(null);
@@ -956,6 +1064,8 @@ function CareerTab({
     // The server gives the order. Only a column the owner picked is sorted here, and then every page is in.
     return sorted ? arrange(rows.items, sorted) : rows.items;
   }, [rows, sorted]);
+
+  const byGiver = useMemo(() => (tab === "certificates" ? groupByGiver(items) : null), [tab, items]);
 
   // After Show more appends rows, focus the first newly revealed row button.
   useLayoutEffect(() => {
@@ -1055,6 +1165,22 @@ function CareerTab({
         canAnswer={!mirror}
         mirror={false}
         focusLink={focusBackLink}
+        certificate={
+          matchedFact?.kind === "certification" && stack.length === 1
+            ? {
+                name: openedData?.fact.name ?? matchedFact.name,
+                paper: matchedFact.paper ?? null,
+                paperHeld: matchedFact.paperHeld ?? false,
+                ownWord: matchedFact.ownWord ?? false,
+                onAnswered: () => {
+                  // The chosen version renames the certificate: the list and the page are read again.
+                  refresh();
+                  // A new entry reads the page again, and its name comes from what the server sends.
+                  setStack((prev) => prev.map((entry) => ({ ...entry, name: "", fact: undefined })));
+                },
+              }
+            : undefined
+        }
       />
     );
   };
@@ -1145,6 +1271,30 @@ function CareerTab({
         </>
       );
     }
+    if (tab === "certificates") {
+      return (
+        <>
+          <th scope="row">
+            <button
+              ref={(el) => setWideBtn(fact.link, el)}
+              type="button"
+              className="rec-row-btn mo-press"
+              aria-expanded={isOpen}
+              onClick={(e) => openRow(fact, e.currentTarget)}
+            >
+              <span className="rec-row-name">{fact.name}</span>
+              {fact.certificate?.credentialId && <span className="rec-row-sub">Number {fact.certificate.credentialId}</span>}
+            </button>
+            <NoPaperNote fact={fact} />
+          </th>
+          <td data-label="Version"><VersionWords fact={fact} onAsk={(el) => openRow(fact, el)} /></td>
+          <td data-label="Given by">{giverOf(fact) ?? "Not on file"}</td>
+          <td data-label="Date">{span(fact)}</td>
+          <td className="num" data-label="Sources">{fact.sources ?? 0}</td>
+          <td data-label="Your yes"><YourYesCell fact={fact} /></td>
+        </>
+      );
+    }
     return (
       <>
         <th scope="row">
@@ -1182,6 +1332,7 @@ function CareerTab({
             <span className="rec-row-name">{main}{kindWords(fact)}</span>
             {sub && <span className="rec-row-sub">{sub}</span>}
           </button>
+          {tab === "certificates" && <NoPaperNote fact={fact} />}
         </div>
         <dl className="rec-block-dl">
           {tab === "jobs" && (
@@ -1224,6 +1375,26 @@ function CareerTab({
               </div>
             </>
           )}
+          {tab === "certificates" && (
+            <>
+              <div>
+                <dt>Version</dt>
+                <dd><VersionWords fact={fact} onAsk={(el) => openRow(fact, el)} /></dd>
+              </div>
+              <div>
+                <dt>Given by</dt>
+                <dd>{giverOf(fact) ?? "Not on file"}</dd>
+              </div>
+              <div>
+                <dt>Date</dt>
+                <dd>{span(fact)}</dd>
+              </div>
+              <div>
+                <dt>Sources</dt>
+                <dd>{fact.sources ?? 0}</dd>
+              </div>
+            </>
+          )}
           {tab === "technologies" && (
             <>
               <div>
@@ -1249,6 +1420,54 @@ function CareerTab({
         </dl>
         {isOpen && layout === "blocks" && <div className="rec-block-open">{renderPage()}</div>}
       </article>
+    );
+  };
+
+  const renderTableRow = (fact: FactRow, className?: string) => {
+    const isOpen = rootOpen?.link === fact.link;
+    return (
+      <Fragment key={fact.link}>
+        <tr className={className} aria-current={isOpen ? "true" : undefined}>{renderRowCells(fact)}</tr>
+        {isOpen && layout === "inline" && (
+          <tr className="rec-inline-row">
+            <td colSpan={meta.colCount}>{renderPage()}</td>
+          </tr>
+        )}
+      </Fragment>
+    );
+  };
+
+  const renderListItem = (fact: FactRow) => {
+    const active = rootOpen?.link === fact.link;
+    const { main, sub } = tab === "jobs" ? jobPrimary(fact) : { main: fact.name, sub: null };
+    const subText =
+      tab === "jobs"
+        ? [sub, yearsOf(fact)].filter(Boolean).join(" · ")
+        : tab === "projects"
+          ? [formatForWhom(fact), yearsOf(fact)].join(" · ")
+          : tab === "certificates"
+            ? [giverOf(fact) ?? "Given by: not on file", fact.versions ? `Version ${versionsSaid(fact.versions)}: which one?` : fact.version ? `Version ${fact.version}` : null].filter(Boolean).join(" · ")
+            : formatTechYears(fact);
+    return (
+      <li key={fact.link} className="rec-list-item">
+        <button
+          ref={(el) => setWideBtn(fact.link, el)}
+          type="button"
+          className="rec-list-btn mo-press"
+          aria-current={active ? "true" : undefined}
+          onClick={(e) => openRow(fact, e.currentTarget)}
+        >
+          <span className="rec-list-name">{main}{kindWords(fact)}</span>
+          <span className="rec-list-sub">{subText}</span>
+          <span className="rec-list-meta">
+            <span>
+              {fact.sources ?? 0} {(fact.sources ?? 0) === 1 ? "source" : "sources"}
+            </span>
+            <span aria-hidden="true">·</span>
+            <YourYesCell fact={fact} />
+          </span>
+        </button>
+      </li>
     );
   };
 
@@ -1283,39 +1502,24 @@ function CareerTab({
               {layout === "split" && rootOpen ? (
                 <div className="rec-split">
                   <div className="rec-list-col" aria-label={`${meta.title} list`}>
-                    <ul className="rec-list">
-                      {items.map((fact) => {
-                        const active = rootOpen.link === fact.link;
-                        const { main, sub } = tab === "jobs" ? jobPrimary(fact) : { main: fact.name, sub: null };
-                        const subText =
-                          tab === "jobs"
-                            ? [sub, yearsOf(fact)].filter(Boolean).join(" · ")
-                            : tab === "projects"
-                              ? [formatForWhom(fact), yearsOf(fact)].join(" · ")
-                              : formatTechYears(fact);
-                        return (
-                          <li key={fact.link} className="rec-list-item">
-                            <button
-                              ref={(el) => setWideBtn(fact.link, el)}
-                              type="button"
-                              className="rec-list-btn mo-press"
-                              aria-current={active ? "true" : undefined}
-                              onClick={(e) => openRow(fact, e.currentTarget)}
-                            >
-                              <span className="rec-list-name">{main}{kindWords(fact)}</span>
-                              <span className="rec-list-sub">{subText}</span>
-                              <span className="rec-list-meta">
-                                <span>
-                                  {fact.sources ?? 0} {(fact.sources ?? 0) === 1 ? "source" : "sources"}
-                                </span>
-                                <span aria-hidden="true">·</span>
-                                <YourYesCell fact={fact} />
-                              </span>
-                            </button>
-                          </li>
-                        );
-                      })}
-                    </ul>
+                    {byGiver ? (
+                      <>
+                        {byGiver.groups.map((group) => {
+                          const open = !closedGivers.has(group.key);
+                          return (
+                            <div key={group.key} className="rec-list-group">
+                              <button type="button" className="rec-list-group-btn mo-press" aria-expanded={open} onClick={() => toggleGiver(group.key)}>
+                                <GroupName group={group} />
+                              </button>
+                              {open && <ul className="rec-list">{group.items.map(renderListItem)}</ul>}
+                            </div>
+                          );
+                        })}
+                        {byGiver.alone.length > 0 && <ul className="rec-list">{byGiver.alone.map(renderListItem)}</ul>}
+                      </>
+                    ) : (
+                      <ul className="rec-list">{items.map(renderListItem)}</ul>
+                    )}
                   </div>
                   <div className="rec-page-col">{renderPage()}</div>
                 </div>
@@ -1353,28 +1557,64 @@ function CareerTab({
                             <SortHead id="yes" label="Your yes" sorted={sorted} onSort={onSort} />
                           </>
                         )}
+                        {tab === "certificates" && (
+                          <>
+                            <th scope="col">Certificate</th>
+                            <th scope="col">Version</th>
+                            <th scope="col">Given by</th>
+                            <th scope="col">Date</th>
+                            <SortHead id="sources" label="Sources" className="num" sorted={sorted} onSort={onSort} />
+                            <SortHead id="yes" label="Your yes" sorted={sorted} onSort={onSort} />
+                          </>
+                        )}
                       </tr>
                     </thead>
                     <tbody>
-                      {items.map((fact) => {
-                        const isOpen = rootOpen?.link === fact.link;
-                        return (
-                          <Fragment key={fact.link}>
-                            <tr aria-current={isOpen ? "true" : undefined}>{renderRowCells(fact)}</tr>
-                            {isOpen && layout === "inline" && (
-                              <tr className="rec-inline-row">
-                                <td colSpan={meta.colCount}>{renderPage()}</td>
-                              </tr>
-                            )}
-                          </Fragment>
-                        );
-                      })}
+                      {byGiver ? (
+                        <>
+                          {byGiver.groups.map((group) => {
+                            const open = !closedGivers.has(group.key);
+                            return (
+                              <Fragment key={`group:${group.key}`}>
+                                <tr className="rec-group-row">
+                                  <td colSpan={meta.colCount}>
+                                    <button type="button" className="rec-group-btn mo-press" aria-expanded={open} onClick={() => toggleGiver(group.key)}>
+                                      <GroupName group={group} />
+                                    </button>
+                                  </td>
+                                </tr>
+                                {open && group.items.map((fact) => renderTableRow(fact, "rec-group-member"))}
+                              </Fragment>
+                            );
+                          })}
+                          {byGiver.alone.map((fact) => renderTableRow(fact))}
+                        </>
+                      ) : (
+                        items.map((fact) => renderTableRow(fact))
+                      )}
                     </tbody>
                   </table>
                 </div>
               ) : (
                 <div className="rec-blocks-wrap is-active">
-                  <div className="rec-blocks">{items.map(renderBlock)}</div>
+                  {byGiver ? (
+                    <>
+                      {byGiver.groups.map((group) => {
+                        const open = !closedGivers.has(group.key);
+                        return (
+                          <section key={group.key} className="rec-block-group" aria-label={group.giver}>
+                            <button type="button" className="rec-block-group-head mo-press" aria-expanded={open} onClick={() => toggleGiver(group.key)}>
+                              <GroupName group={group} />
+                            </button>
+                            {open && <div className="rec-blocks rec-block-group-list">{group.items.map(renderBlock)}</div>}
+                          </section>
+                        );
+                      })}
+                      {byGiver.alone.length > 0 && <div className="rec-blocks">{byGiver.alone.map(renderBlock)}</div>}
+                    </>
+                  ) : (
+                    <div className="rec-blocks">{items.map(renderBlock)}</div>
+                  )}
                 </div>
               )}
             </>

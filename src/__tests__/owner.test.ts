@@ -21,7 +21,6 @@ import { listEvidence, listFacts, listRecordings, listWaiting, readRecording, ty
 import { holdPaper } from "../paper-hold.ts";
 import { accept, addDocument, addText, listSuggestions, sayNoToFact, sayYesToFact, suggest, suggestFromLines, write } from "../record.ts";
 import { answerQuestion } from "../card-questions.ts";
-import { careerCards } from "../career-cards.ts";
 import { certificateKey } from "../certificates.ts";
 import { prove, status } from "../twin.ts";
 

@@ -1,7 +1,7 @@
 // rt-16: made-up credentials only, no real twin.
 import userEvent from "@testing-library/user-event";
-import { render, screen, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Record } from "../screens/Record.tsx";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
 import { Timeline } from "../screens/Timeline.tsx";
@@ -37,7 +37,7 @@ it("Record has Certificates with giver, number, earned date and expiry, preservi
   const table = await screen.findByRole("table", { name: "Certificates" });
   expect(screen.getByRole("button", { name: "Certificates" })).toBeTruthy();
   expect(within(table).getByText("Ember Guild")).toBeTruthy();
-  expect(within(table).getByText("EG-12")).toBeTruthy();
+  expect(within(table).getByText("Number EG-12")).toBeTruthy();
   expect(within(table).getByText("Earned 2019; expiry 2022")).toBeTruthy();
   expect(within(table).getByText("Earned date not on file; expiry not on file")).toBeTruthy();
 });
@@ -106,4 +106,145 @@ it("a skill without a certificate says nothing about certificates", async () => 
   render(<Record open={null} view="skills" onSessionEnded={() => {}} />);
   const table = await screen.findByRole("table", { name: "Technologies" });
   expect(table.textContent).not.toMatch(/None on file|Giver|Certificate/);
+});
+
+// rt-104: version, paper and giver in Record. Made-up givers and products only.
+const cert = (id: number, name: string, extra: Record<string, unknown> = {}) => fact(id, name, { ...proof, kind: "certification", ...extra });
+const opened = (id: number, name: string, extra: Record<string, unknown> = {}) => ({
+  body: {
+    fact: { id, link: `sosia:fact/${id}`, kind: "certification", name, from: null, to: null, state: "waits", takenIn: false, ...extra },
+    groups: [],
+    numbered: [{ n: 1, link: `sosia:evidence/${id}0`, name: "resume.txt, line 4", passage: `Holds the ${name}.`, also: [] }],
+    held: 0,
+  },
+});
+function certServer(items: ReturnType<typeof cert>[], more: Record<string, unknown> = {}) {
+  return fakeServer({
+    "/api/status": { body: { twin: STATUS } },
+    "/api/facts": (url) => ({ body: { items: url.searchParams.get("kind") === "certification" ? items : [], next: null } }),
+    ...more,
+  } as Parameters<typeof fakeServer>[0]);
+}
+
+describe("certificates in Record (rt-104)", () => {
+  beforeEach(() => sessionStorage.removeItem("sosia.record.closedGivers"));
+
+  it("shows the version from the name, or not on file, with columns in order", async () => {
+    certServer([cert(1, "Orderbase Administrator 4", { version: "4" }), cert(2, "Orderbase Basics")]);
+    render(<Record open={null} view="certificates" onSessionEnded={() => {}} />);
+    const table = await screen.findByRole("table", { name: "Certificates" });
+    expect(within(table).getAllByRole("columnheader").map((h) => h.textContent?.replace(/[↑↓]/g, "").trim())).toEqual(["Certificate", "Version", "Given by", "Date", "Sources", "Your yes"]);
+    const rowOf = (name: string) => within(table).getByRole("button", { name: new RegExp(name) }).closest("tr")!;
+    expect(within(rowOf("Orderbase Administrator 4")).getByText("Version 4")).toBeTruthy();
+    expect(within(rowOf("Orderbase Basics")).getAllByText("Not on file").length).toBeGreaterThan(0);
+    expect(table.textContent).not.toMatch(/missing|invalid/i);
+  });
+
+  it("groups three certificates of one giver; a single one stands alone; closing is kept for the visit", async () => {
+    const user = userEvent.setup();
+    const items = [
+      cert(11, "Ledgerline Books 1", { issuer: "Ledgerline" }),
+      cert(12, "Ledgerline Books 2", { issuer: "Ledgerline" }),
+      cert(13, "Ledgerline Payroll", { issuer: "Ledgerline" }),
+      cert(14, "Thistledown Rigging", { issuer: "Thistledown" }),
+    ];
+    certServer(items);
+    const first = render(<Record open={null} view="certificates" onSessionEnded={() => {}} />);
+    const table = await screen.findByRole("table", { name: "Certificates" });
+    const group = within(table).getByRole("button", { name: /^Ledgerline\s*, 3 certificates$/ });
+    expect(group.getAttribute("aria-expanded")).toBe("true");
+    expect(within(table).queryByRole("button", { name: /Thistledown,/ })).toBeNull();
+    expect(within(table).getByRole("button", { name: /Thistledown Rigging/ })).toBeTruthy();
+    await user.click(group);
+    expect(group.getAttribute("aria-expanded")).toBe("false");
+    expect(within(table).queryByRole("button", { name: /Ledgerline Payroll/ })).toBeNull();
+    expect(document.activeElement).toBe(group);
+    first.unmount();
+    render(<Record open={null} view="certificates" onSessionEnded={() => {}} />);
+    const again = await screen.findByRole("button", { name: /^Ledgerline\s*, 3 certificates$/ });
+    expect(again.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("a certificate named only in a resume ends its page with not on file and Add it, and keeps the resume", async () => {
+    const user = userEvent.setup();
+    certServer([cert(21, "Orderbase Basics")], { "/api/opened/21": opened(21, "Orderbase Basics") });
+    render(<Record open={null} view="certificates" onSessionEnded={() => {}} />);
+    const table = await screen.findByRole("table", { name: "Certificates" });
+    expect(within(table).getByText("The certificate itself is not on file")).toBeTruthy();
+    await user.click(within(table).getByRole("button", { name: /Orderbase Basics/ }));
+    const margin = (await screen.findAllByText("resume.txt, line 4"))[0]!.closest(".pg-margin")!;
+    const last = margin.lastElementChild!;
+    expect(last.textContent).toMatch(/The certificate itself is not on file\./);
+    const add = within(last as HTMLElement).getByRole("link", { name: /^Add it\s*, Orderbase Basics$/ });
+    expect(add.getAttribute("href")).toBe("#/add?for=Orderbase%20Basics");
+  });
+
+  it("an uploaded certificate drops the line and opens the paper at its line", async () => {
+    const user = userEvent.setup();
+    const paper = { link: "sosia:document/5#line=3", name: "ledgerline.pdf, line 3" };
+    const { calls } = certServer([cert(31, "Ledgerline Payroll", { paper })], {
+      "/api/opened/31": opened(31, "Ledgerline Payroll"),
+      "/api/open": { body: { link: paper.link, document: { name: "ledgerline.pdf", lines: [] } } },
+    });
+    render(<Record open={null} view="certificates" onSessionEnded={() => {}} />);
+    const table = await screen.findByRole("table", { name: "Certificates" });
+    expect(within(table).queryByText("The certificate itself is not on file")).toBeNull();
+    await user.click(within(table).getByRole("button", { name: /Ledgerline Payroll/ }));
+    await screen.findAllByText("resume.txt, line 4");
+    expect(screen.queryByText(/The certificate itself is not on file/)).toBeNull();
+    await user.click(screen.getByRole("button", { name: /ledgerline\.pdf, line 3/ }));
+    await waitFor(() => expect(calls.some((c) => c.url.pathname === "/api/open" && c.url.searchParams.get("link") === paper.link)).toBe(true));
+  });
+
+  it("a held paper shows neither its name nor its words and says it is held, not shown", async () => {
+    const user = userEvent.setup();
+    certServer([cert(41, "Thistledown Rigging", { paper: null, paperHeld: true })], { "/api/opened/41": opened(41, "Thistledown Rigging") });
+    render(<Record open={null} view="certificates" onSessionEnded={() => {}} />);
+    const table = await screen.findByRole("table", { name: "Certificates" });
+    await user.click(within(table).getByRole("button", { name: /Thistledown Rigging/ }));
+    expect(await screen.findByText(/held, not shown/)).toBeTruthy();
+    expect(screen.queryByText(/The certificate itself is not on file/)).toBeNull();
+    expect(screen.queryByRole("link", { name: /Add it/ })).toBeNull();
+  });
+
+  it("typed by the owner with no paper says your own word", async () => {
+    const user = userEvent.setup();
+    certServer([cert(51, "Orderbase Basics", { ownWord: true })], { "/api/opened/51": { body: { ...opened(51, "Orderbase Basics").body, numbered: [] } } });
+    render(<Record open={null} view="certificates" onSessionEnded={() => {}} />);
+    const table = await screen.findByRole("table", { name: "Certificates" });
+    await user.click(within(table).getByRole("button", { name: /Orderbase Basics/ }));
+    expect(await screen.findByText(/your own word/)).toBeTruthy();
+  });
+
+  it("sources that say version 4 and 5 ask which one, and the answer names the chosen version", async () => {
+    const user = userEvent.setup();
+    let answered = false;
+    const question = {
+      print: "a".repeat(32),
+      kind: "version",
+      question: "b".repeat(32),
+      choices: [
+        { choice: "c4", label: "Orderbase Administrator 4", sources: [{ link: "sosia:evidence/610", name: "resume.txt, line 4", passage: "Orderbase Administrator 4" }] },
+        { choice: "c5", label: "Orderbase Administrator 5", sources: [{ link: "sosia:evidence/611", name: "profile.txt, line 2", passage: "Orderbase Administrator 5" }] },
+      ],
+    };
+    const { calls } = fakeServer({
+      "/api/status": { body: { twin: STATUS } },
+      "/api/facts": () => ({ body: { items: [answered ? cert(61, "Orderbase Administrator 5", { version: "5" }) : cert(61, "Orderbase Administrator", { versions: ["4", "5"] })], next: null } }),
+      "/api/opened/61": () => (answered ? opened(61, "Orderbase Administrator 5") : opened(61, "Orderbase Administrator", { conflict: question })),
+      "/api/career-cards/answer-question": () => {
+        answered = true;
+        return { body: { print: question.print, state: "answered" } };
+      },
+    } as Parameters<typeof fakeServer>[0]);
+    render(<Record open={null} view="certificates" onSessionEnded={() => {}} />);
+    const table = await screen.findByRole("table", { name: "Certificates" });
+    const ask = within(table).getByRole("button", { name: /^Version 4 or 5: which one\?\s*, Orderbase Administrator$/ });
+    await user.click(ask);
+    await user.click(await screen.findByRole("button", { name: "Choose Orderbase Administrator 5" }));
+    expect(calls.some((c) => c.url.pathname === "/api/career-cards/answer-question")).toBe(true);
+    expect((await screen.findAllByText(/Version 5$/)).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/which one\?/)).toBeNull();
+    expect(screen.getAllByText("Orderbase Administrator 5").length).toBeGreaterThan(0);
+  });
 });
