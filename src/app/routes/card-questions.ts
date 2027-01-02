@@ -1,15 +1,15 @@
-// Route for card questions (story rt-64b, D78): POST /api/career-cards/answer-question.
-// Owner-only; refused on a mirror. Never leaks paper words in any error response.
+// Routes for card questions: POST /api/career-cards/answer-question (rt-64b, D78), refused on a mirror, and
+// GET /api/career-cards/questions (rt-83). Owner-only. Never leaks paper words in any error response.
 import fs from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 import { z } from "zod";
 
-import type { AnswerQuestionReply, TakeBackQuestionReply } from "../../../web/src/api/card-questions.ts";
-import { answerQuestion, CardQuestionError, takeBackAnswer } from "../../card-questions.ts";
+import type { AnswerQuestionReply, OpenQuestionsReply, TakeBackQuestionReply } from "../../../web/src/api/card-questions.ts";
+import { answerQuestion, CardQuestionError, openQuestions, takeBackAnswer } from "../../card-questions.ts";
 import { twinDbPath } from "../../home.ts";
 import { DecisionError } from "../../record.ts";
-import { AppError, decisionError, fail, json, readJson } from "../http.ts";
+import { AppError, badRequest, decisionError, fail, json, readJson, withTwin } from "../http.ts";
 
 const AnswerBody = z
   .object({
@@ -62,4 +62,13 @@ export async function cardQuestionsRoute(req: IncomingMessage, res: ServerRespon
     }
     throw error instanceof AppError ? error : decisionError(error);
   }
+}
+
+/** GET /api/career-cards/questions?limit=3: what the sources disagree on, the first ones first (1 to 10), and how many there are. */
+export function openQuestionsRoute(req: IncomingMessage, res: ServerResponse, opts: { home: string }, searchParams: URLSearchParams): void {
+  if (req.method !== "GET") return fail(res, 404, "not_found", "Nothing is here.");
+  const keys = [...searchParams.keys()], said = searchParams.get("limit") ?? "3";
+  if (keys.length > 1 || keys.some((key) => key !== "limit") || !/^(?:[1-9]|10)$/.test(said)) throw badRequest();
+  const { value, importedAt } = withTwin(opts.home, (db): OpenQuestionsReply => openQuestions(db, { limit: Number(said) }));
+  return json(res, 200, value, importedAt ? { "Sosia-Imported-At": importedAt } : {});
 }

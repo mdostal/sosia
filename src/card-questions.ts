@@ -10,6 +10,7 @@ import { careerCards } from "./career-cards.ts";
 import { certificateKey, certificateNameKey } from "./certificates.ts";
 import { datesDisagree, sharedDate, titleRelation, type TitleClaim } from "./conflicts.ts";
 import { sourceKeyOf } from "./distinct-sources.ts";
+import { heldOnRecord } from "./evidence-held.ts";
 import { careerNodeKey, type CareerNodeKind } from "./graph/index.ts";
 import { datesOf } from "./graph/dates.ts";
 import { type EvidenceHolds, evidenceHolds, evidenceSetAside } from "./held.ts";
@@ -52,6 +53,8 @@ export interface Question {
   /** One-way print of the question: stable when another paper says the same, changes when a new value arrives. */
   question: string;
   choices: QuestionChoice[];
+  /** Of "dates" only: which end the sources differ on. */
+  ends?: "start" | "end" | "both";
 }
 
 export interface AnswerQuestionInput {
@@ -1349,12 +1352,91 @@ function evaluateQuestions(db: DatabaseSync, line: CareerLine, ctx: QuestionCont
 /** Finds all open questions for one card line. Reads live labels and places through the hold check. */
 export function conflictsOf(db: DatabaseSync, line: CareerLine, ctx?: QuestionContext): Question[] {
   const active = ctx ?? buildQuestionContext(db);
-  return evaluateQuestions(db, line, active).map(({ print, kind, question, choices }) => ({
+  return evaluateQuestions(db, line, active).map(({ print, kind, question, choices, datesMeta }) => ({
     print,
     kind,
     question,
     choices,
+    ...(datesMeta ? { ends: datesMeta.fromDisagrees && datesMeta.toDisagrees ? ("both" as const) : datesMeta.fromDisagrees ? ("start" as const) : ("end" as const) } : {}),
   }));
+}
+
+/** What a question is about: the page or the card it stands on, and whose job it is when it is not the job itself. */
+export interface QuestionAbout {
+  /** `sosia:fact/<id>` where the thing has a page; else `sosia:suggestion/<id>`, whose card in Waiting asks the same. */
+  link: string;
+  name: string;
+  at?: string;
+}
+export type AskedQuestion = Question & { about: QuestionAbout };
+export interface OpenQuestions { total: number; questions: AskedQuestion[] }
+
+/**
+ * Whether one of the papers of a question is held (rt-83). Then Home and the opened page do not ask it: the thing on file
+ * may have its year, name or giver from the held paper alone. Only a hold that is on record counts.
+ */
+export function asksWithHeld(db: DatabaseSync, evHolds: EvidenceHolds, holds: Holds): (question: Question, about: { fact: number | null; suggestions: readonly number[] }) => boolean {
+  const papers = db.prepare("SELECT id, source FROM career_evidence WHERE target = ?");
+  const waiting = db.prepare("SELECT from_source, sources FROM suggestions WHERE id = ?");
+  return (question, about) => {
+    const named = (sign: string): number[] => question.choices.flatMap(({ choice }) => (choice.startsWith(sign) ? [Number(choice.slice(sign.length))] : [])).filter(Number.isSafeInteger);
+    const facts = new Set([...(about.fact === null ? [] : [about.fact]), ...named("node:")].flatMap((id) => [id, ...activeJoinedSources(db, id)]));
+    for (const id of facts) if ((papers.all(`node:${id}`) as Array<{ id: number; source: string }>).some((piece) => heldOnRecord(evHolds, piece))) return true;
+    for (const id of new Set([...about.suggestions, ...named("s")])) {
+      const row = waiting.get(id) as { from_source: string; sources: string | null } | undefined;
+      const said = row ? [row.from_source, ...(JSON.parse(row.sources ?? "[]") as Array<{ source: string }>).map((one) => one.source)] : [];
+      if (said.some((source) => holds(source) !== null)) return true;
+    }
+    return false;
+  };
+}
+
+const ASKED_FIRST: readonly QuestionKind[] = ["employer_spelling", "one_or_two", "source_no", "version", "which_stay"];
+/** The dates of a job or a role first, then the kinds in their order; the dates of anything else come last. */
+const rankOf = (kind: QuestionKind, line: CareerLine): number =>
+  kind === "dates" ? (line.kind === "employer" || line.kind === "role" ? 0 : ASKED_FIRST.length + 1) : ASKED_FIRST.indexOf(kind) + 1;
+
+/** When the work of a line ended, to sort by: work with a start and no end on file goes on. */
+function endedAt(line: CareerLine): string {
+  const last = (dates: CareerLine["from"]): string => dates.map((one) => one.at).sort().at(-1) ?? "";
+  return last(line.to) || line.fact?.to || (last(line.from) || line.fact?.from ? "9999" : "");
+}
+
+/**
+ * The questions the sources raise, in the order Home asks them, and how many there are. Each is the first question of its
+ * line, as its card in Waiting and the page of its job ask it: the same `print`, so one answer closes it in all three.
+ */
+export function openQuestions(db: DatabaseSync, { limit = 3 }: { limit?: number } = {}): OpenQuestions {
+  const holds = sourceHolds(db), held = asksWithHeld(db, evidenceHolds(db, holds), holds), answers = readQuestionAnswers(db), states = statesFor(db, holds);
+  const found = new Map<string, { asked: AskedQuestion; later: string; rank: number; end: string; start: string }>();
+  for (const card of careerCards(db, { limit: 10_000 }).cards) {
+    const newest = card.lines.map(endedAt).sort().at(-1) ?? "";
+    for (const line of card.lines) {
+      const question = line.questions?.[0];
+      if (!question || found.has(question.question)) continue;
+      const fact = line.fact && !factHidden(states, line.fact.id) ? line.fact : null;
+      if ((line.fact && !fact) || held(question, { fact: fact?.id ?? null, suggestions: line.ids })) continue;
+      // A firm's spelling is asked about the firm, whichever of its lines carries the question.
+      const firm = question.kind === "employer_spelling" ? card.lines.find((one) => one.kind === "employer") : undefined;
+      const about = question.kind === "employer_spelling" ? firm?.fact ?? null : fact;
+      const waiting = firm?.ids[0] ?? line.ids[0];
+      if (!about && waiting === undefined) continue;
+      const name = question.kind === "employer_spelling" ? card.employer : line.name;
+      const at = card.of === "employer" && question.kind !== "employer_spelling" && line.kind !== "employer" ? card.employer : undefined;
+      found.set(question.question, {
+        asked: { ...question, about: { link: about ? about.link : `sosia:suggestion/${waiting}`, name, ...(at ? { at } : {}) } },
+        later: answers.get(question.question)?.state === "later" ? answers.get(question.question)!.answered_at : "",
+        rank: rankOf(question.kind, line),
+        end: endedAt(line) || newest,
+        start: line.from.map((one) => one.at).sort().at(-1) ?? "",
+      });
+    }
+  }
+  const down = (a: string, b: string): number => (a < b ? 1 : a > b ? -1 : 0);
+  const sorted = [...found.values()].sort(
+    (a, b) => -down(a.later, b.later) || a.rank - b.rank || down(a.end, b.end) || down(a.start, b.start) || -down(a.asked.about.name, b.asked.about.name) || -down(a.asked.question, b.asked.question),
+  );
+  return { total: sorted.length, questions: sorted.slice(0, limit).map(({ asked }) => asked) };
 }
 
 function findLineByPrint(db: DatabaseSync, print: string): CareerLine | null {

@@ -560,6 +560,11 @@ export function headOf(opened: Opened, canAnswer: boolean): Head {
     const detail = conflictHeadDetail(onTop);
     parts = parts[0]?.state === "conflict" ? [parts[0], { text: detail }, ...parts.slice(2)] : [{ text: "which one?", state: "conflict", heard: "which one?" }, { text: detail }, ...parts];
   }
+  // After a yes the question under the head still asks: the head does not say above it that the sources agree.
+  if (fact.conflict && fact.state === "yes") {
+    const rest = parts.filter((part) => part.state !== "conflict" && !/\bagree\b/.test(part.text));
+    parts = [...rest.slice(0, 1), { text: "which one?", state: "conflict", heard: "which one?" }, ...rest.slice(1)];
+  }
   // Which version is not clear: the name stands without one, and the question under the head says both, once.
   const unsure = onTop?.kind === "version" ? opened.head?.certificate?.version : undefined;
   if (unsure) parts = [{ text: "which one?", state: "conflict", heard: "which one?" }, ...(opened.head?.heldSources ? [{ text: missing("not_shown", "source")! }] : [])];

@@ -103,7 +103,7 @@ import { AppError, badRequest, decisionError, fail, json, notFound, openForReque
 import { mcpCommand, type installed } from "./installed.ts";
 import { Session } from "./launch.ts";
 import { addressFor, pickName, register, registryDir, tailnetView, unregister, type LocalNameEntry } from "./local-names.ts";
-import { cardQuestionsRoute } from "./routes/card-questions.ts";
+import { cardQuestionsRoute, openQuestionsRoute } from "./routes/card-questions.ts";
 import { certificateRoute } from "./routes/certificate.ts";
 import { hardlyShownRoute } from "./routes/hardly-shown.ts";
 import { openedRoute } from "./routes/opened.ts";
@@ -2207,6 +2207,7 @@ async function handle(
   if (pathname === "/api/career-cards") return careerCardsRoute(req, res, opts, searchParams);
   if (pathname === "/api/career-cards/next") return careerCardsRoute(req, res, opts, searchParams, true);
   if (pathname === "/api/career-cards/answer-question") return cardQuestionsRoute(req, res, opts);
+  if (pathname === "/api/career-cards/questions") return openQuestionsRoute(req, res, opts, searchParams);
   if (pathname === "/api/same-name") return sameNameRoute(req, res, opts);
   if (pathname === "/api/review") return reviewRoute(req, res, opts, searchParams);
   if (pathname === "/api/forget" && (req.method === "GET" || req.method === "POST")) return forgetRoute(req, res, opts, searchParams);

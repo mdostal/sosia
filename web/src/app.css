@@ -626,6 +626,56 @@ svg [data-lit]:not(:focus-visible) {
   margin-bottom: var(--space-10);
 }
 
+/* Where the sources disagree (rt-83, design career-questions): beside the rest on a wide window, after "Try a question"
+   on a narrow one and while a paper lies open. */
+.home-q {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+}
+
+.home-q > h2,
+.home-q > .home-q-sub {
+  margin: 0;
+}
+
+.home-q-sub {
+  font-size: var(--text-sm);
+}
+
+.home-q-end {
+  padding: var(--space-4) var(--space-6);
+  border: 1.5px solid var(--edge);
+  border-radius: var(--radius-large);
+  background: var(--lift);
+}
+
+.home-q-end h3 {
+  margin: 0;
+  font-size: var(--text-base);
+}
+
+.home-q-end p {
+  margin: var(--space-1) 0 var(--space-3);
+}
+
+@media (min-width: 1100px) {
+  main:has(.home-q):not(:has(.source)) {
+    max-width: 1280px;
+  }
+
+  main:not(:has(.source)) .home:has(> .home-q) {
+    display: grid;
+    grid-template: auto 1fr / minmax(0, 1fr) 380px;
+    column-gap: var(--space-10);
+  }
+
+  main:not(:has(.source)) .home > .home-q {
+    grid-area: 1 / 2 / span 2;
+    align-self: start;
+  }
+}
+
 /* Five cards about how you sound (vt-06, voice-cards/v2.html homecard). */
 .home .homecard {
   background: var(--lift);
@@ -5922,74 +5972,24 @@ html:has(.yu-axis) {
 }
 
 .pg-conflict {
-  margin: 0 0 var(--space-4);
-  padding: var(--space-3) var(--space-4);
-  border: 1.5px solid var(--ink);
-  border-radius: var(--radius-medium);
-  background: var(--lift);
-  container-type: inline-size;
-  container-name: pg-conflict;
-}
-
-.pg-conflict-h {
-  margin: 0 0 var(--space-2);
-  font-family: var(--font-heading);
-  font-size: var(--text-base);
-  font-weight: var(--weight-bold);
-  color: var(--ink);
-}
-
-.pg-sides {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-3) var(--space-6);
+  gap: var(--space-3);
+  margin: 0 0 var(--space-4);
 }
 
-.pg-side + .pg-side {
-  border-top: 1px solid var(--line);
-  padding-top: var(--space-3);
-}
-
-@container pg-conflict (min-width: 38rem) {
-  .pg-sides {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  }
-
-  .pg-side + .pg-side {
-    border-top: 0;
-    padding-top: 0;
-    border-left: 1px solid var(--line);
-    padding-left: var(--space-6);
-  }
-}
-
-.pg-v {
+/* On a page and on Home the question stands by itself: a full edge around it, its sides on the page's own ground. */
+.pg-conflict .qb:not(.qb-done),
+.home-q .qb:not(.qb-done) {
   margin: 0;
-  font-weight: var(--weight-bold);
-  color: var(--ink);
+  padding: var(--space-4);
+  border-color: var(--ink);
+  background: var(--lift);
 }
 
-.pg-side-count {
-  margin: var(--space-1) 0 0;
-  font-size: var(--text-xs);
-}
-
-.pg-cq {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-2);
-  margin-top: var(--space-2);
-}
-
-.pg-cq-body {
-  flex: 1;
-  min-width: 0;
-}
-
-.pg-cq-name {
-  margin: 0 0 var(--space-1);
-  font-size: var(--text-xs);
-  overflow-wrap: anywhere;
+.pg-conflict .qb-side,
+.home-q .qb-side {
+  background: var(--paper);
 }
 
 .tl-lead {
@@ -6545,8 +6545,7 @@ button.pg-talk {
 }
 
 .pg-src-acts .lk,
-.pg-inline-src .lk,
-.pg-cq-body .lk {
+.pg-inline-src .lk {
   min-height: var(--min-target);
   display: inline-flex;
   align-items: center;
@@ -6612,7 +6611,6 @@ button.pg-talk {
 
 @media (forced-colors: active) {
   .opened.pg,
-  .pg-conflict,
   .pg-bad,
   .pg-edge,
   .pg-inline-src,
@@ -6858,6 +6856,25 @@ button.pg-talk {
   background: none;
 }
 
+.qb-about {
+  margin: var(--space-1) 0 0;
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.qb-about a {
+  color: var(--ink);
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+}
+
+@media (max-width: 1099px), (pointer: coarse) {
+  .qb-about a {
+    min-height: var(--min-target);
+  }
+}
+
 .qb-head {
   margin-bottom: var(--space-3);
 }
@@ -6935,6 +6952,17 @@ button.pg-talk {
   border-left: 2px solid var(--source);
   font-size: var(--text-sm);
   overflow-wrap: break-word;
+}
+
+/* On a page each paper has its number there: it stands before the words, as in the margin. */
+.qb-quote-item:has(> .pg-src-n) {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: var(--space-2);
+}
+
+.qb-quote-item > .pg-src-n {
+  grid-row: span 2;
 }
 
 .qb-quote-meta {
@@ -9719,8 +9747,7 @@ main:has(.jg) {
   color: var(--soft);
   font-size: var(--text-xs);
 }
-.pg-paper .lk,
-.pg-answer {
+.pg-paper .lk {
   display: inline-flex;
   align-items: center;
   min-width: 24px;
@@ -9728,9 +9755,6 @@ main:has(.jg) {
   padding: 0;
   color: var(--twin-text);
   font-weight: var(--weight-bold);
-}
-.pg-answer {
-  margin-top: var(--space-3);
 }
 .add-for {
   max-width: 66ch;
@@ -9742,8 +9766,7 @@ main:has(.jg) {
 }
 @media (max-width: 1099px) {
   .rec-which,
-  .pg-paper .lk,
-  .pg-answer {
+  .pg-paper .lk {
     min-width: var(--min-target);
     min-height: var(--min-target);
   }

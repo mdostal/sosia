@@ -35,6 +35,7 @@ import { careerNodeKey, type CareerNodeKind } from "./graph/index.ts";
 import { datesOf, readWrittenDate } from "./graph/dates.ts";
 import { checkedDate } from "./graph/life.ts";
 import { type EvidenceHolds, evidenceHolds, evidenceSetAside } from "./held.ts";
+import { activeJoinedSources } from "./joined.ts";
 import { nearFactKey, sourceNames } from "./owner.ts";
 import { type Holds, sourceHolds } from "./recording-hold.ts";
 import { acceptLineIn, acceptTie, type Change, DecisionError, refuseLineIn, refuseTiesIn, type Said, saidFreely, sourcesOf, type SuggestionRow, writer } from "./record.ts";
@@ -2640,7 +2641,9 @@ export function conflictsForEmployerFacts(
     }
   }
 
-  if (!liveById.size && !hasNodeDenial) return result;
+  // A name that was joined into a thing on the page may bring another date: a question without anything that waits.
+  const hasJoins = [...pageFactIds].some((id) => activeJoinedSources(db, id).length > 0);
+  if (!liveById.size && !hasNodeDenial && !hasJoins) return result;
 
   const facts = factIdentities(db, shared.shows);
   const answers = readQuestionAnswers(db);
@@ -2687,6 +2690,8 @@ export function conflictsForEmployerFacts(
     liveSuggestionCache: new Map(),
     evidenceStmt,
   };
+
+  const joinedConflicts = hasJoins ? joinedDateConflictFactIds(db, qCtx) : new Set<number>();
 
   const foldedEmployers = new Map<string, { target: string; preferredName?: string }>();
   for (const cluster of spellingClusters) {
@@ -2963,6 +2968,7 @@ export function conflictsForEmployerFacts(
       for (const slot of slotsOf(kind, lineItems, lineFiled)) {
         if (
           slot.items.length === 0 &&
+          !(slot.fact && joinedConflicts.has(slot.fact.row.id)) &&
           (!slot.fact || slot.fact.confirmed || shared.states({ nodeId: slot.fact.row.id }).state === "taken_in")
         ) {
           continue;

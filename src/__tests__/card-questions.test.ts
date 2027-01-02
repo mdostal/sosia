@@ -8,12 +8,13 @@ import type { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { answerCard, careerCards, type CareerCard, type CareerLine } from "../career-cards.ts";
-import { answerQuestion, CardQuestionError, conflictsOf, takeBackAnswer, type Question } from "../card-questions.ts";
+import { answerQuestion, CardQuestionError, conflictsOf, openQuestions, takeBackAnswer, type Question } from "../card-questions.ts";
 import { makeDemo } from "../demo.ts";
 import { forget } from "../forget.ts";
 import { careerNodeKey } from "../graph/index.ts";
 import { addCareerEvidence, getCareerNode, linkCareerNodes, upsertCareerNode } from "../graph/index.ts";
 import { openTwin } from "../home.ts";
+import { opened } from "../opened.ts";
 import { holdPaper, releasePaper } from "../paper-hold.ts";
 import { addDocument, addOwnFact, suggest, takeBack, write, type Change } from "../record.ts";
 import { freeKey } from "../suggestion-identity.ts";
@@ -1144,4 +1145,152 @@ describe("PR #265 review blocker regressions", () => {
     expect(saved.lines.map((r) => r.state)).toEqual(["saved", "saved"]);
     expect(read((db) => getCareerNode(empId, { db })?.confirmationState)).toBe("owner_confirmed");
   });
+});
+
+describe("openQuestions: what Home asks (rt-83)", () => {
+  type Listed = ReturnType<typeof openQuestions>;
+  const list = (limit?: number): Listed => read((db) => openQuestions(db, limit ? { limit } : {}));
+  const employer = (source: string, name: string, from?: string, to?: string): number =>
+    say(source, { do: "fact", kind: "employer", name, ...(from ? { from } : {}), ...(to ? { to } : {}) });
+  /** A job on file from one paper, with the dates that paper gives. */
+  const onFile = (kind: "employer" | "role" | "certification", name: string, from: string, source: string, confirmed = true): number =>
+    write(home, (db) => {
+      const { id } = upsertCareerNode({ kind, name, validFrom: from, confirmationState: confirmed ? "owner_confirmed" : "inferred" }, { db, now: NOW });
+      addCareerEvidence({ nodeId: id }, { source, sourceKind: "document", passage: `${name} since ${from}` }, { db, now: NOW });
+      return id;
+    });
+
+  it("asks nothing when nothing disagrees", () => {
+    role(paper().link, "Map maker", "Larkspur Maps", "2018", "2021");
+    expect(list()).toEqual({ total: 0, questions: [] });
+  });
+
+  it("asks a start that two papers give differently, with both years, each with its source, on Home as on the page and in Waiting", () => {
+    const resume = paper("Larkspur Maps since 2018"), profile = paper("Larkspur Maps since 2019");
+    const id = onFile("employer", "Larkspur Maps", "2018", resume.link);
+    employer(profile.link, "Larkspur Maps", "2019");
+    const { total, questions } = list();
+    expect(total).toBe(1);
+    expect(questions[0]).toMatchObject({ kind: "dates", about: { link: `sosia:fact/${id}`, name: "Larkspur Maps" } });
+    expect(questions[0]!.choices.map((c) => [c.label, c.sources.length])).toEqual([["2018", 1], ["2019", 1]]);
+    expect(questions[0]!.ends).toBe("start");
+    const { about: _about, ...asked } = questions[0]!;
+    expect(read((db) => opened(db, id))!.fact.conflict).toEqual(asked);
+    expect(line("Larkspur Maps", "Larkspur Maps").questions![0]).toEqual(asked);
+
+    // Answered on Home: gone in all three. Undone: back in all three, and the year is what it was.
+    answerQuestion(home, { print: asked.print, question: asked.question, choice: pick(asked, "2019") }, AT);
+    expect(list().total).toBe(0);
+    expect(read((db) => opened(db, id))!.fact.conflict).toBeUndefined();
+    expect(line("Larkspur Maps", "Larkspur Maps").questions).toBeUndefined();
+    expect(read((db) => getCareerNode(id, { db }))!.validFrom).toBe("2019");
+    takeBackAnswer(home, asked.print, asked.question, AT);
+    expect(list().questions[0]).toEqual(questions[0]);
+    expect(read((db) => opened(db, id))!.fact.conflict).toEqual(asked);
+    expect(read((db) => getCareerNode(id, { db }))!.validFrom).toBe("2018");
+  });
+
+  it("puts a job's dates first, then the same firm, one job or two, says no, and another thing's dates last; newest work first", () => {
+    for (const [name, from] of [["Old Mill", "1999"], ["New Mill", "2020"]] as const) {
+      role(paper().link, "Miller", name, from, String(Number(from) + 2));
+      role(paper().link, "Miller", name, String(Number(from) + 1), String(Number(from) + 2));
+    }
+    say(paper().link, { do: "fact", kind: "project", name: "Kiln diary", employer: "Kiln House", from: "2022", to: "2024" });
+    say(paper().link, { do: "fact", kind: "project", name: "Kiln diary", employer: "Kiln House", from: "2023", to: "2024" });
+    role(paper().link, "Software engineer", "Twin Forge", "2010", "2012");
+    role(paper().link, "Mechanical engineer", "Twin Forge", "2010", "2012");
+    employer(paper().link, "Gullwing Ferries");
+    employer(paper().link, "Gullwing Ferry Co");
+    const all = list(10);
+    expect(all.questions.map((q) => [q.kind, q.about.name, q.about.at ?? null])).toEqual([
+      ["dates", "Miller", "New Mill"],
+      ["dates", "Miller", "Old Mill"],
+      ["employer_spelling", all.questions[2]!.about.name, null],
+      ["one_or_two", all.questions[3]!.about.name, "Twin Forge"],
+      ["dates", "Kiln diary", "Kiln House"],
+    ]);
+    // One question is asked once, however many lines carry it.
+    expect(new Set(all.questions.map((q) => q.question)).size).toBe(all.total);
+    expect(list().questions).toEqual(all.questions.slice(0, 3));
+    expect(list().total).toBe(5);
+  });
+
+  it("puts a question answered with Later after all others, and never counts it as answered", () => {
+    for (const name of ["Ash Press", "Birch Press"]) {
+      role(paper().link, "Printer", name, "2010", "2014");
+      role(paper().link, "Printer", name, "2011", "2014");
+    }
+    const first = list().questions[0]!;
+    answerQuestion(home, { print: first.print, question: first.question, choice: "later" }, AT);
+    expect(list().questions.at(-1)!.question).toBe(first.question);
+    expect(list().total).toBe(2);
+  });
+
+  it("asks nothing while one of its papers is held, whoever gave the other year, and asks again when it is let go", () => {
+    const resume = paper("Larkspur Maps since 2018"), profile = paper("Larkspur Maps since 2019");
+    const id = onFile("employer", "Larkspur Maps", "2018", resume.link);
+    // A second free paper names it too, so the job itself stays shown while the first is held.
+    write(home, (db) => addCareerEvidence({ nodeId: id }, { source: profile.link, sourceKind: "document", passage: "Larkspur Maps" }, { db, now: NOW }));
+    employer(profile.link, "Larkspur Maps", "2019");
+    expect(list().total).toBe(1);
+    for (const one of [resume, profile]) {
+      holdPaper(home, one.id);
+      const said = list();
+      expect(said, "no question, no count").toEqual({ total: 0, questions: [] });
+      expect(read((db) => opened(db, id))?.fact.conflict).toBeUndefined();
+      releasePaper(home, one.id);
+      expect(list().total).toBe(1);
+    }
+  });
+
+  it("asks which version a certificate is, and not while a paper of it is held", () => {
+    const own = paper("Harbour safety 4, earned 2018"), other = paper("Harbour safety 5");
+    onFile("certification", "Harbour safety 4", "2018", own.link);
+    say(other.link, { do: "fact", kind: "certification", name: "Harbour safety 5" });
+    expect(list().questions.map((q) => [q.kind, q.about.name])).toEqual([["version", "Harbour safety 4"]]);
+    holdPaper(home, own.id);
+    expect(list()).toEqual({ total: 0, questions: [] });
+    releasePaper(home, own.id);
+    expect(list().total).toBe(1);
+  });
+
+  it("leads to Waiting where the line has no page yet", () => {
+    const first = role(paper().link, "Printer", "Ash Press", "2010", "2014");
+    role(paper().link, "Printer", "Ash Press", "2011", "2014");
+    expect(list().questions[0]!.about).toEqual({ link: `sosia:suggestion/${first}`, name: "Printer", at: "Ash Press" });
+  });
+
+  it("every question that leads to a page stands at the top of that page, word for word", () => {
+    const a = onFile("employer", "Larkspur Maps", "2018", paper().link, false);
+    employer(paper().link, "Larkspur Maps", "2019");
+    onFile("role", "Lead printer", "2001", paper().link);
+    say(paper().link, { do: "fact", kind: "role", name: "Lead printer", from: "2003" });
+    onFile("certification", "Harbour safety 4", "2018", paper().link);
+    say(paper().link, { do: "fact", kind: "certification", name: "Harbour safety 5" });
+    const onPages = list(10).questions.filter((q) => q.about.link.startsWith("sosia:fact/"));
+    expect(onPages.map((q) => q.about.link)).toContain(`sosia:fact/${a}`);
+    expect(onPages.length).toBeGreaterThanOrEqual(2);
+    for (const q of onPages) {
+      const there = read((db) => opened(db, Number(q.about.link.slice("sosia:fact/".length))))!.fact.conflict;
+      expect({ question: there?.question, print: there?.print }, q.about.name).toEqual({ question: q.question, print: q.print });
+    }
+  });
+
+  it("has the next question within 1 s of an answer on a twin with 300 disputed lines", () => {
+    write(home, (db) => {
+      const add = db.prepare("INSERT INTO suggestions (from_source, what, passage, fingerprint, made_at) VALUES (?, ?, 'Made-up words', ?, ?)");
+      for (let i = 0; i < 300; i += 1)
+        for (const from of ["2008", "2009"])
+          add.run(`letter-${i}-${from}`, JSON.stringify({ do: "fact", kind: "role", name: `Printer ${i}`, employer: `Press number ${i % 60}`, from, to: "2012" }), `many-${i}-${from}`, NOW);
+    });
+    const first = list().questions[0]!;
+    expect(list().total).toBe(300);
+    const start = performance.now();
+    answerQuestion(home, { print: first.print, question: first.question, choice: first.choices[0]!.choice }, AT);
+    const next = list();
+    const took = performance.now() - start;
+    console.info(`rt-83: answer and next question with 300 disputed lines: ${Math.round(took)} ms`);
+    expect(next.total).toBe(299);
+    expect(took).toBeLessThan(1000);
+  }, 30_000);
 });

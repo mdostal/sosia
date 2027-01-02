@@ -139,7 +139,7 @@ describe("Certificates in Record (rt-104)", () => {
     expect(page.textContent).not.toMatch(/\d+ held|not on file|Nothing else|Add it/);
   });
 
-  it("AC 6: two versions ask which one, and lead to the card that asks it", async () => {
+  it("AC 6: two versions ask which one: the row leads to its card, and the page asks it itself", async () => {
     const which = { versions: ["4", "5"], card: 77 };
     const row = cert(4, "Orderbase Administrator 4", { version: "4", issuer: "Thistledown", whichVersion: which, certificateSeen: seen({ version: "there", issuer: "there" }) });
     const side = (choice: string, v: string, doc: number) => ({ choice, label: `Orderbase Administrator ${v}`, sources: [{ link: `sosia:document/${doc}#line=2`, name: `list-${doc}.txt, line 2`, passage: `Listed: Orderbase Administrator ${v}` }] });
@@ -154,13 +154,16 @@ describe("Certificates in Record (rt-104)", () => {
     expect(await within(page).findByRole("heading", { name: "Version 4 or 5: which one?" })).toBeTruthy();
     expect(within(page).getByRole("heading", { level: 2 }).textContent).toBe("Orderbase Administrator");
     expect(page.querySelector(".pg-sure")!.textContent).toMatch(/which one\?$/i);
-    expect(within(page).getByRole("link", { name: "Answer on the card" }).getAttribute("href")).toBe("#/waiting?card=s77");
+    expect(within(page).getByRole("button", { name: "Choose Orderbase Administrator 4" })).toBeTruthy();
+    expect(within(page).getByRole("button", { name: "I don't know" })).toBeTruthy();
+    expect(within(page).queryByRole("link", { name: "Answer on the card" })).toBeNull();
     own.unmount();
     // A copy asks nothing of its reader.
     show([row], { mode: "mirror", opened: openedOf(row, { conflict }) });
     await userEvent.click(await screen.findByRole("button", { name: "Orderbase Administrator 4" }));
     await within(await screen.findByRole("article")).findByRole("heading", { name: "Version 4 or 5: which one?" });
     expect(screen.queryByRole("link", { name: /which one|Answer on the card|Add it/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Choose|don't know|Later/ })).toBeNull();
   });
 
   it("AC 7: one the owner typed is their own word", async () => {

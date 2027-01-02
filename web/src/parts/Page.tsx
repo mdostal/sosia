@@ -24,7 +24,7 @@ import {
   whichVersionWords,
   linesHereWords,
   otherKindWords,
-  sourceSays,
+  questionAboutWords,
   talksWords,
 } from "./card-words.ts";
 import {
@@ -38,7 +38,9 @@ import {
   type PieceKind,
 } from "./explain-words.ts";
 import { expiryWords, formatDates, formatShortDate } from "./dates.ts";
-import { CertificatePaper, whichVersionHref } from "./CertificateRow.tsx";
+import type { AskedKeep } from "./asked.ts";
+import { PageQuestion } from "./AskedQuestions.tsx";
+import { CertificatePaper } from "./CertificateRow.tsx";
 import { emptyWords, flattenOpenedLines, headOf, mapSureState, type TieWords } from "./head-words.ts";
 import { SureMark, ToldMark } from "./Marks.tsx";
 import { missing } from "./missing.ts";
@@ -279,6 +281,11 @@ export interface PageProps {
   renderAfterLine?: (line: PageLine) => ReactNode;
   footer?: ReactNode;
   onOpenSource?: (link: string, opener: HTMLElement) => void;
+  /** A question on this page was answered or undone: read the page again, without the words of opening it. */
+  onAnswered?: () => void;
+  /** Keeps what was answered here while the page is drawn in another place, as when the window gets narrow. */
+  askedKeep?: AskedKeep;
+  onSessionEnded?: () => void;
   className?: string;
   /** Show in-page jump buttons when total lines >= this threshold (Brief E: 25). */
   jumpThreshold?: number;
@@ -499,6 +506,9 @@ export function Page({
   renderAfterLine,
   footer,
   onOpenSource,
+  onAnswered,
+  askedKeep,
+  onSessionEnded,
   className = "",
   jumpThreshold = 25,
 }: PageProps) {
@@ -676,8 +686,7 @@ export function Page({
     const head = headOf(opened, effectiveCanAnswer);
     const conflictOnTop =
       opened.fact.conflict &&
-      // Which version it is, is asked after a yes too: another source came with another one.
-      (opened.fact.state !== "yes" || opened.fact.conflict.kind === "version") &&
+      // Asked after a yes too, as on Home: another source came with something else.
       opened.fact.state !== "held" &&
       opened.fact.state !== "denied"
         ? opened.fact.conflict
@@ -1556,50 +1565,22 @@ export function Page({
 
       {isOpenedMode && pageState === "ready" && built && <p className="pg-built">{built}</p>}
 
-      {pageState === "ready" && topConflict && (
-        <section className="pg-conflict" aria-labelledby={`${uid}-conflict-h`}>
-          <SectionHeading id={`${uid}-conflict-h`} className="pg-conflict-h">
-            {which ? whichVersionWords(which.versions) : topConflict.kind === "source_no" ? SURE.disagree.word : CARD_WORDS.whichOne}
-          </SectionHeading>
-          <div className="pg-sides">
-            {topConflict.choices
-              .filter((choice) => choice.choice !== "other" || choice.sources.length > 0)
-              .map((choice) => (
-                <div key={choice.choice} className="pg-side">
-                  <p className="pg-v">{choice.label}</p>
-                  {choice.sources.length > 0 && (
-                    <p className="pg-side-count soft">{sourceSays(choice.sources.length)}</p>
-                  )}
-                  {choice.sources.map((src, sIdx) => {
-                    const matched = sources.find((s) => s.link === src.link);
-                    return (
-                      <div key={`${choice.choice}-${sIdx}`} className="pg-cq">
-                        {matched && <span className="pg-src-n">{matched.n}</span>}
-                        <div className="pg-cq-body">
-                          <blockquote className="pg-quote">{src.passage}</blockquote>
-                          {src.name && <p className="pg-cq-name soft">{src.name}</p>}
-                          {onOpenSource && (
-                            <button
-                              type="button"
-                              className="lk mo-press"
-                              onClick={(e) => onOpenSource(src.link, e.currentTarget)}
-                            >
-                              {CARD_WORDS.openThePaper}
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              ))}
-          </div>
-          {which && effectiveCanAnswer && (
-            <a className="lk mo-press pg-answer" href={whichVersionHref(which)}>
-              {CARD_WORDS.answerOnCard}
-            </a>
-          )}
-        </section>
+      {isOpenedMode && pageState === "ready" && opened && (
+        <PageQuestion
+          key={opened.fact.link}
+          link={opened.fact.link}
+          keep={askedKeep}
+          conflict={topConflict}
+          readAs={opened}
+          level={headingLevel === 2 ? 3 : headingLevel === 3 ? 4 : 5}
+          heading={which && whichVersionWords(which.versions)}
+          about={topConflict?.ends ? `${questionAboutWords(topConflict.ends, opened.fact.kind === "employer")} ${displayTitle}` : undefined}
+          numberOf={(link) => sources.find((s) => s.link === link)?.n}
+          readOnly={!effectiveCanAnswer}
+          onOpenSource={onOpenSource}
+          onChanged={onAnswered}
+          onSessionEnded={onSessionEnded}
+        />
       )}
 
       {showJumps && (

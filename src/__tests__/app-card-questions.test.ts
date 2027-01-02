@@ -16,6 +16,7 @@ import { conflictsOf } from "../card-questions.ts";
 import { makeDemo } from "../demo.ts";
 import { addCareerEvidence, linkCareerNodes, upsertCareerNode } from "../graph/index.ts";
 import { openTwin, twinDbPath } from "../home.ts";
+import { holdPaper } from "../paper-hold.ts";
 import { addDocument, suggest, write } from "../record.ts";
 import { putTie } from "./tie-rows.ts";
 
@@ -268,5 +269,64 @@ describe("POST /api/career-cards/answer-question", () => {
     for (const forbidden of ["Beacon", "Ferrywork", "Solway", "Docks", "Gullwing", "Ferries"]) {
       expect(bodyText).not.toContain(forbidden);
     }
+  });
+});
+
+describe("GET /api/career-cards/questions (rt-83)", () => {
+  const ROUTE = "/api/career-cards/questions";
+
+  it("gives the open questions with what each is about, to the owner only", async () => {
+    const app = await started();
+    const { q } = seedDatesConflict(app.home);
+    expect((await app.here("GET", ROUTE)).status).toBe(401);
+    const res = await app.here("GET", `${ROUTE}?limit=10`, { key: app.key });
+    expect(res.status).toBe(200);
+    const mine = res.json.questions.find((one: { question: string }) => one.question === q.question);
+    expect(mine).toMatchObject({ print: q.print, kind: "dates", about: { name: "Systems developer", at: "Gullwing Ferries" } });
+    expect(res.json.total).toBeGreaterThanOrEqual(res.json.questions.length);
+    expect((await app.here("GET", ROUTE, { key: app.key })).json.questions.length).toBeLessThanOrEqual(3);
+  });
+
+  it("works from a paired device and not once it is removed", async () => {
+    const app = await started();
+    await app.here("POST", "/api/devices/enable", { key: app.key });
+    const { code } = (await app.here("POST", "/api/devices/code", { key: app.key })).json;
+    const paired = (await app.there("POST", "/api/devices/pair", { body: { code, name: "Phone" } })).json;
+    expect((await app.there("GET", ROUTE, { key: paired.key })).status).toBe(200);
+    await app.here("DELETE", `/api/devices/${paired.device.id}`, { key: app.key });
+    expect((await app.there("GET", ROUTE, { key: paired.key })).status).toBe(401);
+  });
+
+  it("can be read on a copy of GigRadar and changes nothing there", async () => {
+    const app = await started("mirror");
+    const before = hashDb(app.home);
+    const res = await app.here("GET", ROUTE, { key: app.key });
+    expect(res.status).toBe(200);
+    expect(res.json).toEqual({ total: expect.any(Number), questions: expect.any(Array) });
+    expect(hashDb(app.home)).toBe(before);
+  });
+
+  it("says 409 without a twin, 400 to a limit that is none, and 404 to anything but a read", async () => {
+    const app = await started();
+    for (const bad of ["limit=0", "limit=11", "limit=x", "limit=3&limit=4", "other=1", `limit=${"9".repeat(4000)}`]) {
+      const res = await app.here("GET", `${ROUTE}?${bad}`, { key: app.key });
+      expect(res.status, bad.slice(0, 20)).toBe(400);
+    }
+    expect((await app.here("POST", ROUTE, { key: app.key, body: {} })).status).toBe(404);
+    fs.rmSync(twinDbPath(app.home));
+    const none = await app.here("GET", ROUTE, { key: app.key });
+    expect([none.status, none.json.error.code]).toEqual([409, "no_twin"]);
+  });
+
+  it("says nothing of a question while one of its papers is held: no words, no year, no count", async () => {
+    const app = await started();
+    const before = (await app.here("GET", ROUTE, { key: app.key })).json.total;
+    const { q } = seedDatesConflict(app.home);
+    expect((await app.here("GET", ROUTE, { key: app.key })).json.total).toBe(before + 1);
+    const id = Number(/document\/(\d+)/.exec(q.choices[0]!.sources[0]!.link)![1]);
+    holdPaper(app.home, id);
+    const held = await app.here("GET", `${ROUTE}?limit=10`, { key: app.key });
+    expect(held.json.total).toBe(before);
+    expect(JSON.stringify(held.json)).not.toMatch(/Velvet|Amber|Gullwing Ferries 200/);
   });
 });

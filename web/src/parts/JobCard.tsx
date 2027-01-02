@@ -21,7 +21,6 @@ import {
   certificateChoiceWords,
   formatLineDates,
   goOnLabel,
-  parseCustomDateInput,
   partialSavedWords,
   savedReceiptHeading,
   SECTION_LABEL,
@@ -31,6 +30,7 @@ import {
   untickedWaitingWords,
   yesButtonLabel,
 } from "./card-words.ts";
+import { saveOtherDates } from "./asked.ts";
 import { Page, type PageGroup, type PageLine, type PageSource } from "./Page.tsx";
 import { openHref } from "../route.ts";
 import { Question, QuestionReceipt, type QuestionSavedPhase } from "./Question.tsx";
@@ -718,51 +718,9 @@ export function JobCard({
   };
 
   const handleQuestionSomethingElse = (line: CareerLine, openQ: QuestionData) => async (value: string): Promise<{ takeBack: number[] }> => {
-    const parsed = parseCustomDateInput(value);
-    if (!parsed) {
-      throw new ApiError(400, "bad_request", "Use a year or month, or a range like 2019–2021 or 2019–present.");
-    }
-    let dates: { from?: string; to?: string | null };
-    if (parsed.kind === "range") {
-      dates = { from: parsed.from, to: parsed.to };
-    } else if (parsed.kind === "from") {
-      dates = { from: parsed.from };
-    } else if (parsed.kind === "to") {
-      dates = { to: parsed.to };
-    } else {
-      const fromDisagrees = line.from.length > 1;
-      const toDisagrees = line.to.length > 1;
-      if (fromDisagrees && toDisagrees) {
-        throw new ApiError(
-          400,
-          "bad_request",
-          "Your sources differ on both start and end. Enter a range like 2019–2021 or 2019–present.",
-        );
-      }
-      dates = toDisagrees && !fromDisagrees ? { to: parsed.at } : { from: parsed.at };
-    }
-
-    let reply: { lines: LineResult[] };
-    try {
-      reply = await send<{ lines: LineResult[] }>("POST", "/api/career-cards", {
-        lines: [{ key: line.key, yes: true, ...dates }],
-      });
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 409) {
-        const body = error.body as { lines?: LineResult[] } | undefined;
-        const lineRes = body?.lines?.find((r) => r.key === line.key);
-        if (lineRes?.message) {
-          throw new ApiError(409, "conflict", lineRes.message, error.body);
-        }
-      }
-      throw error;
-    }
-
-    const res = reply.lines.find((r) => r.key === line.key);
-    if (!res || res.state !== "saved") {
-      throw new ApiError(409, res?.state ?? "conflict", res?.message ?? CARD_WORDS.lineIsNew);
-    }
-    const takeBack = res.takeBack ?? [];
+    const differ = { start: line.from.length > 1, end: line.to.length > 1 };
+    const ends = openQ.ends ?? (differ.start && differ.end ? "both" : differ.end ? "end" : "start");
+    const { takeBack } = await saveOtherDates({ print: line.key, ends }, value);
     setSavedKeys((prev) => new Set([...prev, line.key]));
     recordQuestionReceipt(line, openQ, {
       kind: "saved_factual",

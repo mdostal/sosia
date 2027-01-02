@@ -8,6 +8,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import { ApiError, get, type FactRow, type Moment, type Opened as SourceOpened, type Page as ApiPage, type Status, type Theme } from "../api.ts";
 import { getOpened, type Opened as FactOpened } from "../api/opened.ts";
 import type { SpansAnswer } from "../api/spans.ts";
+import type { AskedKeep } from "../parts/asked.ts";
 import { getStatus, whyNotOpen } from "../parts/cannot-open.ts";
 import { yearsLines, type Rect, type YearsLine } from "../parts/explain-place.ts";
 import { drawn, explainWords, timeSaid, type Piece } from "../parts/explain-words.ts";
@@ -404,6 +405,7 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
   const [freshPageLink, setFreshPageLink] = useState<string | null>(null);
   const pendingScrollAnchor = useRef<{ rowKey: string; beforeTop: number } | null>(null);
   const openedCache = useRef<Map<string, FactOpened>>(new Map());
+  const askedKeep = useRef<AskedKeep>(new Map());
   const pageReqSeq = useRef(0);
   /** The addresses this screen wrote whose change has not been heard yet, oldest first. */
   const written = useRef<string[]>([]);
@@ -579,7 +581,7 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
   );
 
   const loadOpenedPage = useCallback(
-    async (link: string, force = false, onGone?: () => void) => {
+    async (link: string, force = false, onGone?: () => void, quietly = false) => {
       const seq = ++pageReqSeq.current;
       if (!force) {
         const cached = openedCache.current.get(link);
@@ -593,7 +595,8 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
         setPageState({ link, state: "failed", error: "Sosia could not find this piece on file. Nothing was changed." });
         return;
       }
-      setPageState({ link, state: "opening" });
+      // After an answer on the page it stays as it is until the new one is there.
+      if (!quietly) setPageState({ link, state: "opening" });
       try {
         const data = await getOpened(factId);
         if (!mounted.current || pageReqSeq.current !== seq) return;
@@ -603,6 +606,7 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
         if (!mounted.current || pageReqSeq.current !== seq) return;
         if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
         if (onGone && error instanceof ApiError && error.status === 404) return onGone();
+        if (quietly) return;
         const msg =
           error instanceof ApiError && error.status === 404
             ? "Sosia could not find this piece on file. Nothing was changed."
@@ -739,6 +743,7 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
     const link = pageStack[0]?.link ?? "";
     const pressed = pageAnchor?.link === link ? pageAnchor : null;
     wantFocus.current = link ? { kind: "button", link, opener: to ?? pressed?.opener, triggerId: pressed?.triggerId } : null;
+    askedKeep.current.clear();
     setPageStack([]);
     setPageAnchor(null);
     setPageState(null);
@@ -749,6 +754,7 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
 
   /** A paper was held, let go or forgotten: nothing that was read before it may stand or come back, no name of a page to go back to either. */
   const changed = useCallback(() => {
+    askedKeep.current.clear();
     openedCache.current.clear();
     pageReqSeq.current += 1; // What is still being read was asked before the change.
     void loadAll();
@@ -768,6 +774,13 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
       writeHash(null);
     });
   }, [loadAll, loadOpenedPage, writeHash]);
+
+  const onAnswered = useCallback(() => {
+    openedCache.current.clear();
+    void loadAll();
+    const top = openNow.current;
+    if (top) void loadOpenedPage(top, true, undefined, true);
+  }, [loadAll, loadOpenedPage]);
 
   const retryPage = useCallback(() => {
     const top = pageStack.at(-1)?.link;
@@ -902,6 +915,8 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
             onBackPage={backPage}
             onClosePage={closePage}
             onRetryPage={retryPage}
+            onAnswered={onAnswered}
+            askedKeep={askedKeep.current}
             shown={shown}
             scale={scale}
             zoom={zoom}
@@ -960,6 +975,8 @@ interface DrawnProps {
   onBackPage: () => void;
   onClosePage: (to?: HTMLElement | null) => void;
   onRetryPage: () => void;
+  onAnswered: () => void;
+  askedKeep: AskedKeep;
   shown: string[];
   scale: TimelineScale;
   zoom: "" | "mo-closer" | "mo-further";
@@ -1000,6 +1017,8 @@ function Drawn(props: DrawnProps) {
     onBackPage,
     onClosePage,
     onRetryPage,
+    onAnswered,
+    askedKeep,
     shown,
     scale,
     zoom,
@@ -1158,6 +1177,9 @@ function Drawn(props: DrawnProps) {
         onOpen={onFollowPage}
         onRetry={onRetryPage}
         onOpenSource={onOpen}
+        onAnswered={onAnswered}
+        askedKeep={askedKeep}
+        onSessionEnded={onSessionEnded}
       />
     );
   };

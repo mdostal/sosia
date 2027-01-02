@@ -1,4 +1,5 @@
-// Types for card questions and POST /api/career-cards/answer-question (story rt-64b, PANT-4858).
+// Types for card questions, POST /api/career-cards/answer-question (story rt-64b, PANT-4858) and
+// GET /api/career-cards/questions (story rt-83, PANT-4879).
 export type QuestionKind = "dates" | "one_or_two" | "employer_spelling" | "source_no" | "version" | "which_stay";
 
 export interface QuestionPlace {
@@ -21,6 +22,8 @@ export interface Question {
   /** One-way print of the question. */
   question: string;
   choices: QuestionChoice[];
+  /** Of "dates" only: which end the sources differ on. */
+  ends?: "start" | "end" | "both";
 }
 
 export type AnswerQuestionRequest =
@@ -34,4 +37,19 @@ export interface AnswerQuestionReply {
 
 export interface TakeBackQuestionReply {
   takenBack: true;
+}
+
+/** What a question is about: a page (`sosia:fact/<id>`), or a card in Waiting (`sosia:suggestion/<id>`). */
+export interface QuestionAbout {
+  link: string;
+  name: string;
+  /** Whose job it is, when it is not the job itself. */
+  at?: string;
+}
+
+export type AskedQuestion = Question & { about: QuestionAbout };
+
+export interface OpenQuestionsReply {
+  total: number;
+  questions: AskedQuestion[];
 }

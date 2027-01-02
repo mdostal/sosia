@@ -1,11 +1,11 @@
 // Reusable "Which one is right?" question block (rt-18, Brief F: .pHive/design/career-questions).
 // Handles all 6 card question kinds: dates, one_or_two, employer_spelling, source_no, version, which_stay.
 // No side is ever preselected. Factual choices play waiting-yes (jc-join); "I don't know", "Later", and Undo play note-saved (jc-quiet).
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 import { ApiError, send, type Question as QuestionData } from "../api.ts";
 import type { AnswerQuestionReply, TakeBackQuestionReply } from "../api/card-questions.ts";
-import { CARD_WORDS, parseCustomDateInput, QUESTION_LEAD, sourceSays, undoFailedWords } from "./card-words.ts";
+import { CARD_WORDS, parseCustomDateInput, QUESTION_LEAD, showAllSources, sourceSays, undoFailedWords, youChoseWords } from "./card-words.ts";
 
 export type QuestionSavedPhase =
   | { kind: "saved_factual"; choice: string; label: string; customTakeBack?: number[] }
@@ -14,6 +14,8 @@ export type QuestionSavedPhase =
 export interface QuestionReceiptProps {
   question: QuestionData;
   saved: QuestionSavedPhase;
+  /** What was asked about, where nothing around the receipt says so. */
+  about?: ReactNode;
   readOnly?: boolean;
   /** Focus the receipt immediately on mount (used when Question transitions to saved). */
   autoFocus?: boolean;
@@ -39,6 +41,7 @@ interface ReceiptUndoError {
 export function QuestionReceipt({
   question,
   saved,
+  about,
   readOnly = false,
   autoFocus = false,
   autoFocusIfLost = false,
@@ -150,6 +153,7 @@ export function QuestionReceipt({
             <p ref={receiptRef} tabIndex={-1} className="jc-join-h">
               Saved: {saved.label}
             </p>
+            {about && <p className="qb-about">{about}</p>}
             <p className="soft">{CARD_WORDS.undoUntilLeave}</p>
             {canUndo && !undoError && (
               <button type="button" className="lk mo-press" disabled={undoing} onClick={() => void runUndo()}>
@@ -176,6 +180,7 @@ export function QuestionReceipt({
         <p ref={receiptRef} tabIndex={-1}>
           {saved.choice === "unknown" ? CARD_WORDS.notedUnknown : CARD_WORDS.notedLater}
         </p>
+        {about && <p className="qb-about">{about}</p>}
         {canUndo && !undoError && (
           <button type="button" className="lk mo-press" disabled={undoing} onClick={() => void runUndo()}>
             {CARD_WORDS.undo}
@@ -199,6 +204,8 @@ export interface QuestionProps {
   lineName?: string;
   readOnly?: boolean;
   initialUndoneNote?: boolean;
+  /** Already answered as it comes: its receipt, drawn in another place than before. */
+  initialSaved?: QuestionSavedPhase;
   onOpenSource?: (link: string, opener: HTMLElement) => void;
   onAnswered?: (reply: AnswerQuestionReply, choice: string, label: string) => void;
   onCustomSaved?: (value: string, takeBack?: number[]) => void;
@@ -208,7 +215,23 @@ export interface QuestionProps {
   /** Optional custom Undo handler for "Something else" (defaults to POST /api/suggestions/take-back for returned takeBack IDs). */
   onUndoCustom?: (takeBack: number[]) => Promise<void>;
   onSessionEnded?: () => void;
+  /** The heading's level where it stands: a card's line has 4, Home 3. */
+  level?: 3 | 4 | 5;
+  /** Other words than "Which one is right?". */
+  heading?: string;
+  /** What it is about, under the heading, where no line above it says so. */
+  about?: ReactNode;
+  /** The number a source has on the page around it. */
+  numberOf?: (link: string) => number | undefined;
+  /** Comes in place of others the owner asked for: the focus goes to its heading. */
+  focusOnMount?: boolean;
+  /** An answer is on its way: the question must stay where it is. */
+  onSaving?: () => void;
+  /** It was not saved. `stale`: something changed since it was read, so it should be read again. */
+  onNotSaved?: (message: string, stale: boolean) => void;
 }
+
+const changedMeanwhile = (error: unknown): boolean => error instanceof ApiError && (error.code === "changed" || error.code === "decided");
 
 type QuestionPhase =
   | { kind: "open" }
@@ -221,11 +244,52 @@ function somethingElseLabel(kind: QuestionData["kind"]): string {
   return "Your own answer";
 }
 
+const QUOTES_FIRST = 3;
+
+/** What the papers of one side say: three at first, and every one of them can be opened. */
+function Quotes({ sources, numberOf, onOpenSource }: { sources: QuestionData["choices"][number]["sources"] } & Pick<QuestionProps, "numberOf" | "onOpenSource">) {
+  const [all, setAll] = useState(false);
+  const list = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    // The button is gone: the focus goes to the first paper it brought.
+    if (all) (list.current?.children[QUOTES_FIRST]?.querySelector("button") as HTMLElement | null)?.focus();
+  }, [all]);
+  return (
+    <>
+      <ul className="qb-quotes" ref={list}>
+        {(all ? sources : sources.slice(0, QUOTES_FIRST)).map((src, idx) => {
+          const n = numberOf?.(src.link);
+          return (
+            <li key={`${src.link}-${idx}`} className="qb-quote-item">
+              {n !== undefined && <span className="pg-src-n">{n}</span>}
+              <blockquote className="qb-quote">{src.passage}</blockquote>
+              <div className="qb-quote-meta">
+                <span className="soft">{src.name ?? "Paper"}</span>
+                {onOpenSource && (
+                  <button type="button" className="lk mo-press" onClick={(e) => onOpenSource(src.link, e.currentTarget)}>
+                    {CARD_WORDS.openThePaper}
+                  </button>
+                )}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      {!all && sources.length > QUOTES_FIRST && (
+        <button type="button" className="lk mo-press qb-all" onClick={() => setAll(true)}>
+          {showAllSources(sources.length)}
+        </button>
+      )}
+    </>
+  );
+}
+
 export function Question({
   question,
   lineName,
   readOnly = false,
   initialUndoneNote = false,
+  initialSaved,
   onOpenSource,
   onAnswered,
   onCustomSaved,
@@ -233,9 +297,18 @@ export function Question({
   onSomethingElse,
   onUndoCustom,
   onSessionEnded,
+  level = 4,
+  heading = CARD_WORDS.whichOne,
+  about,
+  numberOf,
+  focusOnMount = false,
+  onSaving,
+  onNotSaved,
 }: QuestionProps) {
   const uid = useId();
-  const [phase, setPhase] = useState<QuestionPhase>({ kind: "open" });
+  const Heading = `h${level}` as const;
+  const [phase, setPhase] = useState<QuestionPhase>(initialSaved ?? { kind: "open" });
+  const moved = useRef(Boolean(initialSaved));
   const [undoneNote, setUndoneNote] = useState(initialUndoneNote);
   const [customOpen, setCustomOpen] = useState(false);
   const [customValue, setCustomValue] = useState("");
@@ -253,6 +326,12 @@ export function Question({
     }
   }, [phase.kind, undoneNote]);
 
+  useEffect(() => {
+    if (focusOnMount) headingRef.current?.focus();
+    // Only as it comes: a later render must not pull the focus back.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Focus input when "Something else" opens, or return focus to trigger when closed.
   useEffect(() => {
     if (customOpen) {
@@ -267,6 +346,7 @@ export function Question({
     if (readOnly || phase.kind === "saving") return;
     setUndoneNote(false);
     setPhase({ kind: "saving", choice, label });
+    onSaving?.();
     try {
       const reply = await send<AnswerQuestionReply>("POST", "/api/career-cards/answer-question", {
         print: question.print,
@@ -289,6 +369,7 @@ export function Question({
           ? error.message
           : CARD_WORDS.couldNotSave;
       setPhase({ kind: "error", choice, label, message });
+      onNotSaved?.(message, changedMeanwhile(error));
     }
   };
 
@@ -296,6 +377,7 @@ export function Question({
     if (!onSomethingElse || readOnly || phase.kind === "saving") return;
     setUndoneNote(false);
     setPhase({ kind: "saving", choice: "custom", label: trimmed });
+    onSaving?.();
     try {
       const res = await onSomethingElse(trimmed);
       const customTakeBack = res && typeof res === "object" && Array.isArray(res.takeBack) ? res.takeBack : undefined;
@@ -312,6 +394,7 @@ export function Question({
         setCustomOpen(true);
         setCustomError(error.message);
         customInputRef.current?.focus();
+        onNotSaved?.(error.message, false);
         return;
       }
       const message =
@@ -325,6 +408,7 @@ export function Question({
         message,
         isCustom: true,
       });
+      onNotSaved?.(message, changedMeanwhile(error));
     }
   };
 
@@ -338,7 +422,7 @@ export function Question({
       return;
     }
     if (question.kind === "dates" && !parseCustomDateInput(trimmed)) {
-      setCustomError("Use a year or month, or a range like 2019–2021 or 2019–present.");
+      setCustomError(CARD_WORDS.datesLike);
       customInputRef.current?.focus();
       return;
     }
@@ -361,10 +445,13 @@ export function Question({
       <QuestionReceipt
         question={question}
         saved={phase}
+        about={about}
         readOnly={readOnly}
-        autoFocus
+        autoFocus={!moved.current}
+        autoFocusIfLost
         onUndoCustom={onUndoCustom}
         onUndone={(q) => {
+          moved.current = false;
           setPhase({ kind: "open" });
           setUndoneNote(true);
           onUndone?.(q);
@@ -381,10 +468,11 @@ export function Question({
       data-question-kind={question.kind}
     >
       <div className="qb-head">
-        <h4 id={`${uid}-qh`} ref={headingRef} tabIndex={-1} className="qb-h">
-          {CARD_WORDS.whichOne}
+        <Heading id={`${uid}-qh`} ref={headingRef} tabIndex={-1} className="qb-h">
+          {heading}
           {lineName && <span className="visually-hidden"> — {lineName}</span>}
-        </h4>
+        </Heading>
+        {about && <p className="qb-about">{about}</p>}
         <p className="qb-lead soft">{QUESTION_LEAD[question.kind]}</p>
       </div>
 
@@ -397,6 +485,7 @@ export function Question({
       {phase.kind === "error" && (
         <div className="qb-err" role="alert">
           <p>{phase.message}</p>
+          <p>{youChoseWords(phase.label)}</p>
           {phase.choice && (
             <button
               type="button"
@@ -422,27 +511,7 @@ export function Question({
             <div key={c.choice} className="qb-side">
               <p className="qb-side-label">{c.label}</p>
               {c.sources.length > 0 && <p className="qb-side-count soft">{sourceSays(c.sources.length)}</p>}
-              {c.sources.length > 0 && (
-                <ul className="qb-quotes">
-                  {c.sources.slice(0, 3).map((src, idx) => (
-                    <li key={`${src.link}-${idx}`} className="qb-quote-item">
-                      <blockquote className="qb-quote">{src.passage}</blockquote>
-                      <div className="qb-quote-meta">
-                        <span className="soft">{src.name ?? "Paper"}</span>
-                        {onOpenSource && (
-                          <button
-                            type="button"
-                            className="lk mo-press"
-                            onClick={(e) => onOpenSource(src.link, e.currentTarget)}
-                          >
-                            {CARD_WORDS.openThePaper}
-                          </button>
-                        )}
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              )}
+              {c.sources.length > 0 && <Quotes sources={c.sources} numberOf={numberOf} onOpenSource={onOpenSource} />}
               {!readOnly && (
                 <button
                   type="button"

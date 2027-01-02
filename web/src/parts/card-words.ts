@@ -1,6 +1,6 @@
 // Shared plain words for job cards, opened pages, and card questions (rt-18, Briefs E & F).
 // Pure: no DOM, no API calls. Every screen reads these words from here.
-import type { CertificateChoice, DateCount, LineKind, QuestionKind } from "../api.ts";
+import type { CertificateChoice, DateCount, LineKind, Question, QuestionKind } from "../api.ts";
 
 export const CARD_WORDS = {
   oneSourceSoFar: "one source so far",
@@ -27,6 +27,13 @@ export const CARD_WORDS = {
   nothingAsks: "Nothing asks for you.",
   enoughForNow: "That is enough for now",
   nextThree: "Next three",
+  sourcesDisagree: "Your sources disagree",
+  threeAtATime: "Up to three at a time. Answer here or on the job card.",
+  tenMatterMost: "10 that matter most. The other differences stand at their jobs.",
+  moreIfYouGoOn: "More are waiting if you want to go on.",
+  couldNotReadQuestions: "Sosia could not read where your sources disagree just now. Nothing was changed.",
+  datesLike: "Use a year or month, or a range like 2019–2021 or 2019–present.",
+  datesBothEnds: "Your sources differ on both start and end. Enter a range like 2019–2021 or 2019–present.",
   backToTimeline: "Back to timeline",
   openedFromTimeline: "Opened from your timeline",
   ticksRestored: "Your ticks from earlier are still here.",
@@ -120,6 +127,16 @@ export const QUESTION_LEAD: Record<QuestionKind, string> = {
   version: "Your sources name more than one version of this certificate.",
   which_stay: "This fits more than one stay at this employer. Which stay was it?",
 };
+
+/** Under the first three papers of one side. */
+export const showAllSources = (n: number): string => `Show all ${n} sources`;
+/** What a failed save leaves as it was picked. */
+export const youChoseWords = (label: string): string => `You chose “${label}”.`;
+/** Before the name a question is about: "Start at Larkspur Maps", "End of Map developer at Larkspur Maps". */
+export function questionAboutWords(ends: Question["ends"], itself: boolean): string {
+  if (!ends) return "";
+  return `${{ start: "Start", end: "End", both: "Start and end" }[ends]} ${itself ? "at" : "of"}`;
+}
 
 export const SECTION_LABEL: Record<LineKind, string> = {
   employer: "Employer",
