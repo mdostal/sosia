@@ -125,4 +125,13 @@ describe("one wording of time, over generated careers", () => {
     expect(timeSaid({ kind: "job", name: "x", from: null, to: null })).toBe("Years not on file");
     expect(timeSaid({ kind: "job", name: "x", from: "2015", to: "2010" })).toBe("Start 2015, end 2010");
   });
+
+  it("says nothing of a side that is held: neither that it is there nor that it is not on file", () => {
+    expect(timeSaid({ kind: "role", name: "x", from: "2010-05", to: null, toUnsaid: true })).toBe("From May 2010");
+    expect(timeSaid({ kind: "role", name: "x", from: null, to: "2015", fromUnsaid: true })).toBe("Until 2015");
+    expect(timeSaid({ kind: "role", name: "x", from: null, to: "going", fromUnsaid: true })).toBe("Still going");
+    expect(timeSaid({ kind: "role", name: "x", from: null, to: null, fromUnsaid: true, toUnsaid: true })).toBe("");
+    // What is there is said, whatever else is held.
+    expect(timeSaid({ kind: "role", name: "x", from: "2010", to: "2015", toUnsaid: true })).toBe("2010 to 2015");
+  });
 });

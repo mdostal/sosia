@@ -560,6 +560,54 @@ test("what is held shows nowhere: no name, year, lane, count or reason, in the c
   await expect(larkspur.locator(".tl-it")).toHaveCount(3);
 });
 
+for (const how of ["hold", "forget"] as const) {
+  test(`a paper that is ${how === "hold" ? "held" : "forgotten"} from an opened piece leaves nothing of itself on the timeline, also when opened again`, async ({ page, serve }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const chart = await openTimeline(page, await serve("drawn-timeline"));
+    const opened = page.locator("#tl-opened-page");
+    const row = chart.locator("li.tl-row-group", { hasText: "Larkspur Maps" });
+    // The employer's page is read first, and must not be remembered as it was.
+    await row.locator("button.tl-emp").click();
+    await expect(opened.locator(".pg-title")).toHaveText("Larkspur Maps");
+    await expect(opened).toContainText("Interim operations lead");
+    await page.keyboard.press("Escape");
+    await expect(opened).toHaveCount(0);
+
+    await row.getByRole("button", { name: /Interim operations lead/ }).click();
+    await expect(opened.locator(".pg-title")).toHaveText("Interim operations lead");
+    await opened.getByRole("button", { name: /larkspur-note-03\.txt/ }).first().click();
+    await page.getByRole("button", { name: "Open the paper" }).first().click();
+    const source = page.getByRole("complementary", { name: "Source" });
+    if (how === "hold") {
+      await source.getByRole("button", { name: /^Hold this paper/ }).click();
+    } else {
+      await source.getByRole("button", { name: "Forget this source" }).click();
+      await source.getByRole("button", { name: "Forget it" }).click();
+    }
+    await expect(opened).toHaveCount(0);
+    await expect(chart).not.toContainText("Interim operations lead");
+
+    await page.keyboard.press("Escape");
+    await chart.locator("li.tl-row-group", { hasText: "Senior software developer" }).getByRole("button", { name: /Senior software developer/ }).click();
+    await expect(opened.locator(".pg-title")).toHaveText("Senior software developer");
+    await expect(page.locator("main")).not.toContainText("Interim operations lead");
+    if (how === "hold") {
+      await page.keyboard.press("Escape");
+      await row.locator("button.tl-emp").click();
+      await expect(opened.locator(".pg-title")).toHaveText("Larkspur Maps");
+      await expect(page.locator("main")).not.toContainText("Interim operations lead");
+    }
+  });
+}
+
+test("a career whose jobs have no employer on file is counted, and says what is still going", async ({ page, serve }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openTimelineAny(page, await serve("career-full"));
+  await expect(page.locator(".tl-say")).toContainText("6 pieces of work with dates since 2009, employers not on file. Still going: principal builder.");
+  await openTimelineAny(page, await serve("career-few"));
+  await expect(page.locator(".tl-say")).toContainText("2 jobs with dates since 2015, employers not on file.");
+});
+
 test("a fact whose source is only gone is shown and waits, and is never called a held piece", async ({ page, serve }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const chart = await openTimeline(page, await serve("drawn-edges"));

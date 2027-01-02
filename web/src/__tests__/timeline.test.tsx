@@ -1,6 +1,6 @@
 // The drawn timeline with the opened job (rt-80, PANT-4875): employer rows, opened Page,
 // unified Explain, What you worked with, What came up ribbons, and trays. All names are made up.
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -273,6 +273,56 @@ describe("the address", () => {
 });
 
 describe("the drawn timeline (rt-80)", () => {
+  it("draws and says the same with a held source beside a shown one as without it", async () => {
+    const withHeld = (held: number): Routes =>
+      careerRoutes({
+        "/api/facts": (url) => {
+          const kind = url.searchParams.get("kind");
+          const items = kind === "employer" ? EMPLOYERS : kind === "role" ? CAREER_ROLES : kind === "project" ? CAREER_PROJECTS : [];
+          return { body: { items: items.map((item) => ({ ...item, held })), next: null } };
+        },
+      });
+    const said = async () => {
+      const drawn = await chart();
+      const boxes = [...document.querySelectorAll("[aria-describedby]")].flatMap((el) =>
+        el.getAttribute("aria-describedby")!.split(" ").map((id) => document.getElementById(id)?.textContent ?? ""),
+      );
+      return { words: drawn.textContent, labels: [...drawn.querySelectorAll("[aria-label]")].map((el) => el.getAttribute("aria-label")), boxes };
+    };
+    show(withHeld(0));
+    const without = await said();
+    cleanup();
+    show(withHeld(1));
+    const beside = await said();
+    expect(without.boxes.join(" ")).toContain("You said yes");
+    expect(beside).toEqual(without);
+  });
+
+  it("says nothing of an end or a start that is held, and names it where it is only missing", async () => {
+    const only = (presence: Record<string, unknown>): Routes =>
+      careerRoutes({
+        "/api/facts": (url) => ({
+          body: {
+            items:
+              url.searchParams.get("kind") === "role"
+                ? [fact(118, "Workshop manager", { kind: "role", employers: ["Thistledown Tools"], validFrom: "2010-05", validTo: null, end: "unknown", confirmed: true, confirmation: "owner_confirmed", evidence: 2, ...presence })]
+                : [],
+            next: null,
+          },
+        }),
+        "/api/spans": { body: { rows: [], held: 0, undrawn: 0, trays: DEFAULT_TRAYS } },
+      });
+    const base = fact(118, "x").presence;
+    show(only({ presence: { ...base, employer: "there", end: "not_shown" } }));
+    await chart();
+    expect(document.body.outerHTML).toContain("From May 2010");
+    expect(document.body.outerHTML).not.toMatch(/end not on file|not shown/);
+    cleanup();
+    show(only({ presence: { ...base, employer: "there", end: "none" } }));
+    await chart();
+    expect(document.body.outerHTML).toContain("From May 2010, end not on file");
+  });
+
   it("orders employer rows Hollowbrook -> Freelance -> Larkspur Maps -> Corrigan & Vale Print and never counts freelance as an employer", async () => {
     show(careerRoutes());
     const drawn = await chart();

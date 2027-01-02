@@ -28,6 +28,8 @@ export interface TimelineSpanInput {
   held?: number;
   certificate?: { issuer?: string | null; credentialId?: string | null };
   free?: boolean;
+  /** Of an employer: "none" is not on file, "not_shown" is held. Absent on a server before this field. */
+  presence?: { employer: "there" | "waiting" | "not_shown" | "none" };
 }
 
 /**
@@ -721,6 +723,15 @@ export function timelineSummary(
   }
   if (datedFreelance) {
     return `Freelance work with dates since ${sinceYear}.${goingSentence}`;
+  }
+  const alone = result.rows.flatMap((r) => r.datedItems);
+  if (alone.length > 0) {
+    // Work with no employer to name. Why there is none is said only where that is known.
+    const roles = alone.filter((item) => item.kind === "role").length;
+    const what = roles === 0 ? "project" : roles === alone.length ? "job" : "piece of work", n = alone.length;
+    const many = what === "piece of work" ? "pieces of work" : `${what}s`;
+    const missing = alone.every((item) => (item.presence?.employer ?? "none") === "none") ? `, ${n === 1 ? "employer" : "employers"} not on file` : "";
+    return `${n === 1 ? `One ${what}` : `${n.toLocaleString("en")} ${many}`} with dates since ${sinceYear}${missing}.${goingSentence}`;
   }
   if (result.learned.length > 0) {
     return `School and certificates with dates, ${yearsText}.`;

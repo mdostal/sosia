@@ -93,8 +93,14 @@ const longDay = (iso: string): string => {
   return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
 };
 
+/** A side whose date is held: the years say nothing of it, neither that it is there nor that there is none. */
+const unsaid = (...facts: Array<FactRow | null | undefined>): { fromUnsaid?: true; toUnsaid?: true } => ({
+  ...(facts.some((f) => f && !f.validFrom && f.presence?.start === "not_shown") ? { fromUnsaid: true as const } : {}),
+  ...(facts.some((f) => f && !f.validTo && f.end !== "ongoing" && f.presence?.end === "not_shown") ? { toUnsaid: true as const } : {}),
+});
+const unsaidOfRow = (row: EmployerRow<FactRow>) => unsaid(row.employerFact, ...row.roles, ...(row.roles.length ? [] : row.projects));
 /** Under an employer's name, in the chart and in the list. */
-const rowYears = (row: EmployerRow<FactRow>) => timeSaid({ kind: "job", name: row.name, from: row.fromIso, to: row.toIso });
+const rowYears = (row: EmployerRow<FactRow>) => timeSaid({ kind: "job", name: row.name, from: row.fromIso, to: row.toIso, ...unsaidOfRow(row) });
 /** A role with no employer to name: what Record says of it. Where one is held the years say nothing, neither that it is there nor that there is none. */
 const employerMissing = (fact: FactRow): string => {
   const seen = fact.presence?.employer ?? "none";
@@ -122,6 +128,7 @@ function factSureState(fact: FactRow | null | undefined): SureState {
   return fact.confirmed || fact.confirmation === "owner_confirmed" ? "yes" : "waiting";
 }
 
+// What is held beside a piece is told on its page only: a box that counted it would tell that it is there.
 function rowToPiece(row: EmployerRow<FactRow>): Piece {
   // Work with no employer stands by itself, and says what it is.
   if (row.key.startsWith("solo:")) return factToPiece(row.datedItems[0] ?? row.roles[0] ?? row.projects[0]!, row);
@@ -132,15 +139,14 @@ function rowToPiece(row: EmployerRow<FactRow>): Piece {
     freelance: row.free,
     from: row.fromIso,
     to: row.toIso,
+    ...unsaidOfRow(row),
     roles: row.roles.length,
     projects: row.projects.length,
     state: row.differs ? "conflict" : factSureState(basis),
     sources: basis ? sourcesOf(basis) : 0,
-    held: Math.max(row.employerFact?.held ?? 0, ...row.roles.map((r) => r.held), 0),
     lines: row.roles.map((r) => ({
       state: factSureState(r),
       sources: sourcesOf(r),
-      held: r.held,
     })),
   };
 }
@@ -168,7 +174,6 @@ function factToPiece(fact: FactRow, row?: EmployerRow<FactRow>): Piece {
       past: fact.validTo,
       state,
       sources: sourcesOf(fact),
-      held: fact.held,
     };
   }
   if (fact.kind === "education") {
@@ -181,12 +186,11 @@ function factToPiece(fact: FactRow, row?: EmployerRow<FactRow>): Piece {
       at: fact.validFrom,
       state,
       sources: sourcesOf(fact),
-      held: fact.held,
     };
   }
   const to = fact.end === "ongoing" ? "going" : fact.validTo ?? null;
   if (fact.kind === "project") {
-    return { kind: "project", name: fact.name, job: at, from: fact.validFrom, to, endDisputed, state, sources: sourcesOf(fact), held: fact.held };
+    return { kind: "project", name: fact.name, job: at, from: fact.validFrom, to, ...unsaid(fact), endDisputed, state, sources: sourcesOf(fact) };
   }
   // Without an employer a role is never "at <role>", and "freelance" only where it really is.
   const free = row ? row.free : fact.employers.length === 0 && isFreelanceName(fact.name);
@@ -198,10 +202,10 @@ function factToPiece(fact: FactRow, row?: EmployerRow<FactRow>): Piece {
     freelance: free && names.length < 2,
     from: fact.validFrom,
     to,
+    ...unsaid(fact),
     endDisputed,
     state,
     sources: sourcesOf(fact),
-    held: fact.held,
   };
 }
 
@@ -559,7 +563,7 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
   );
 
   const loadOpenedPage = useCallback(
-    async (link: string, force = false) => {
+    async (link: string, force = false, onGone?: () => void) => {
       const seq = ++pageReqSeq.current;
       if (!force) {
         const cached = openedCache.current.get(link);
@@ -582,6 +586,7 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
       } catch (error: unknown) {
         if (!mounted.current || pageReqSeq.current !== seq) return;
         if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
+        if (onGone && error instanceof ApiError && error.status === 404) return onGone();
         const msg =
           error instanceof ApiError && error.status === 404
             ? "Sosia could not find this piece on file. Nothing was changed."
@@ -722,6 +727,23 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
     setFreshPageLink(null);
     writeHash(null);
   }, [pageAnchor, pageStack, writeHash]);
+
+  /** A paper was held, let go or forgotten: nothing that was read before it may stand or come back. */
+  const changed = useCallback(() => {
+    openedCache.current.clear();
+    pageReqSeq.current += 1; // What is still being read was asked before the change.
+    void loadAll();
+    const top = openNow.current;
+    if (!top) return;
+    void loadOpenedPage(top, true, () => {
+      setPageStack([]);
+      setPageAnchor(null);
+      setPageState(null);
+      setPageFocusLink(null);
+      setFreshPageLink(null);
+      writeHash(null);
+    });
+  }, [loadAll, loadOpenedPage, writeHash]);
 
   const retryPage = useCallback(() => {
     const top = pageStack.at(-1)?.link;
@@ -875,8 +897,8 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
           fromBar={openSourceState.fromBar}
           suggestion={openSourceState.suggestion}
           mirror={mirror}
-          onChanged={() => void loadAll()}
-          onForgotten={() => void loadAll()}
+          onChanged={changed}
+          onForgotten={changed}
           onClose={closeSource}
           onSessionEnded={onSessionEnded}
         />
@@ -1345,7 +1367,7 @@ function Chart(props: ChartProps) {
       const isPastCert = isPastCertification(item, nowMs);
       let extraText = "";
       if (geom.isOpenEnd) {
-        extraText = "end not on file";
+        extraText = piece.toUnsaid ? timeSaid(piece) : "end not on file";
       } else if (geom.isPoint) {
         const whenPart = item.validFrom ? shortDate(item.validFrom) : "";
         extraText = isPastCert && item.validTo ? `${whenPart}, ran out ${shortDate(item.validTo)}` : whenPart;
@@ -2312,7 +2334,7 @@ function Chart(props: ChartProps) {
                   .map((item) => {
                     const isPoint = item.kind === "certification" || (item.kind === "education" && (!item.validTo || item.validTo === item.validFrom));
                     const isOpenEnd = !isPoint && item.end !== "ongoing" && !item.validTo;
-                    return isOpenEnd ? `${item.name}, end not on file` : item.name;
+                    return isOpenEnd && !unsaid(item).toUnsaid ? `${item.name}, end not on file` : item.name;
                   });
                 return (
                   <tr key={p.start}>

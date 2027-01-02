@@ -355,6 +355,19 @@ describe("timelineSummary and scale focus stability", () => {
     expect(timelineSummary(employerRows([]), null)).toContain("Nothing on file has a date yet");
   });
 
+  it("counts work that has no employer on file as what it is, and says what is still going", () => {
+    const line = (items: TimelineSpanInput[]) => timelineSummary(employerRows(items), { first: 2009, last: 2027 });
+    const builder = span(1, "Junior builder", { validFrom: "2009-03", validTo: "2012-08", end: "known" });
+    const principal = span(2, "Principal builder", { validFrom: "2024-06", validTo: null, end: "ongoing" });
+    const planner = span(3, "Route planner", { kind: "project", validFrom: "2014-01", validTo: "2015-10", end: "known" });
+    expect(line([builder, principal])).toBe("2 jobs with dates since 2009, employers not on file. Still going: principal builder.");
+    expect(line([principal])).toBe("One job with dates since 2024, employer not on file. Still going: principal builder.");
+    expect(line([planner])).toBe("One project with dates since 2014, employer not on file.");
+    expect(line([builder, planner])).toBe("2 pieces of work with dates since 2009, employers not on file.");
+    // An employer that is held is not called missing, and nothing tells that it is there.
+    expect(line([builder, { ...principal, presence: { employer: "not_shown" } }])).toBe("2 jobs with dates since 2009. Still going: principal builder.");
+  });
+
   it("drops any axis label that collides with today or an adjacent label", () => {
     const periods = Array.from({ length: 19 }, (_, i) => ({
       label: String(2009 + i),

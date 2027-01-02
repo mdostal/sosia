@@ -996,7 +996,7 @@ Four rules hold it together, each tested over generated careers (`web/src/__test
 - **One place moves the focus** (`wantFocus` in `Timeline.tsx`): to the page's title on every open, Back and Forward, to the pressed button on close. The page's own Back returns to the link it left by. Where that stands out of view the window moves once, no further than it must (`bringIntoView`), so the pressed row stays in sight.
 - **The address says the row** (`findRowForOpenLink`). A followed page with no row of its own, such as a skill's, carries `from=<link>`, so a reload keeps it where it was.
 
-What is held or forgotten shows nowhere on this screen: not as a name, year, lane, count or reason. The server leaves it out (`factHidden`, also in `spans.ts` and `untied.ts`) and the screen adds no rule of its own. A fact whose source is only gone is shown and waits. The head of an opened page has the Record's words (`head-words.ts`, `missing.ts`); where an employer is held, the row says nothing of it.
+What is held or forgotten shows nowhere on this screen: not as a name, year, lane, count or reason. The server leaves it out (`factHidden`, also in `spans.ts` and `untied.ts`) and the screen adds no rule of its own. A fact whose source is only gone is shown and waits. The head of an opened page has the Record's words (`head-words.ts`, `missing.ts`); where an employer, a start or an end is held, the row says nothing of it, neither that it is there nor that it is not on file. Boxes do not count held sources; only the opened page does. When a paper is held, let go or forgotten from here, the screen drops every page it had read and reads the open one again, or closes it when it is gone.
 
 ## Spoken words give ties
 

@@ -28,6 +28,9 @@ export interface Piece {
   from?: string | null;
   /** "2017", "2017-02", "going" (a source says so), or null: not on file. */
   to?: string | null;
+  /** That side is on file but not shown: where it is missing, nothing is said of it. */
+  fromUnsaid?: boolean;
+  toUnsaid?: boolean;
   /** certificate, school, talk: "2017" or "2017-02". */
   at?: string | null;
   /** certificate: when it ran out. */
@@ -149,10 +152,11 @@ export function dates(p: Part, years = false): string[] {
   const from = sides(p, "from", years);
   if (p.differ?.what === "to" && ends(p).includes("going")) return [`${from} to ${sides(p, "to", years)}, or still going`];
   // A side that nothing gives is named as missing, never left as a gap in a sentence.
-  if (!from) return p.to === "going" ? ["still going", "start not on file"] : p.to ? [`until ${sides(p, "to", years)}`, "start not on file"] : [NO_YEARS];
+  const noStart = p.fromUnsaid ? [] : ["start not on file"];
+  if (!from) return p.to === "going" ? ["still going", ...noStart] : p.to ? [`until ${sides(p, "to", years)}`, ...noStart] : p.fromUnsaid || p.toUnsaid ? [] : [NO_YEARS];
   if (p.endDisputed && p.to === "going") return [`from ${from}`, "sources differ on whether it is still going"];
   if (p.to === "going") return [`since ${from}`];
-  if (!p.to) return [`from ${from}`, "end not on file"];
+  if (!p.to) return [`from ${from}`, ...(p.toUnsaid ? [] : ["end not on file"])];
   const to = sides(p, "to", years);
   // No range runs backwards: where what is on file would, each side is said by itself.
   if (!p.differ && dateStart(p.from!) >= dateEnd(p.to)) return [`start ${from}`, `end ${to}`];
@@ -248,7 +252,7 @@ function technologyWhen(p: Part): string[] {
  * The one wording of when an employer, a role or a project was. The top sentence, a row, a box, a page
  * and a list all take it from here.
  */
-const timeParts = (p: Part): string[] => (p.from || p.to ? dates(p) : [NO_YEARS]);
+const timeParts = (p: Part): string[] => (p.from || p.to ? dates(p) : p.fromUnsaid || p.toUnsaid ? [] : [NO_YEARS]);
 export const timeWords = (p: Part): string => timeParts(p).join(", ");
 export const timeSaid = (p: Part): string => upper(timeWords(p));
 
