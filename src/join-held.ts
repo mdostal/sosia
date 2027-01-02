@@ -251,7 +251,7 @@ export function settleFills(db: DatabaseSync, going?: Going): void {
    * One from before the join cannot hold anything the join brought (`stoodSince`: an earlier join may have brought it).
    */
   const cleanUndo = (keep: number): void => {
-    const rows = ((yeses?.all(keep) ?? []) as unknown as Said[]).map((row) => ({ ...row, undo: parse(row.undo) as { seq?: number; node?: Record<string, string | number | null> | null; yes?: { fluency_tier?: string | null } | null; change?: Record<string, unknown> } }));
+    const rows = ((yeses?.all(keep) ?? []) as unknown as Said[]).map((row) => ({ ...row, undo: parse(row.undo) as { seq?: number; node?: Record<string, string | number | null> | null; yes?: { fluency_tier?: string | null } | null; change?: Record<string, unknown>; filed?: string[] } }));
     const answers = (hasTable(db, "question_answers") ? db.prepare("SELECT question, undo, answered_at FROM question_answers WHERE kind = 'dates' AND about = ? AND undo IS NOT NULL").all(`node:${keep}`) : []) as Array<{ question: string; undo: string; answered_at: string }>;
     if (!rows.some((row) => row.undo.node) && !answers.length) return;
     const keys = [...NODE_CELLS, ...[...filledNames(keep)].map((name) => `.${name}`)];
@@ -271,7 +271,7 @@ export function settleFills(db: DatabaseSync, going?: Going): void {
     };
     /** The words of a yes that stays: its paper's, or the owner's own where they typed something else. */
     const saysIt = (row: (typeof rows)[number], field: string, value: unknown): boolean => {
-      const says = forgetting!.says(Number(row.id), row.what), typed = row.undo.change?.[field];
+      const says = forgetting!.says(Number(row.id), row.what), typed = row.undo.filed?.includes(field) ? undefined : row.undo.change?.[field];
       return says !== null && (same(parse(says)[field], value) || (same(typed, value) && !same(parse(row.what)[field], value)));
     };
     for (const { question, undo: raw, answered_at } of answers) {
@@ -324,24 +324,11 @@ export function settleFills(db: DatabaseSync, going?: Going): void {
     return isEmpty(cell.key, current) ? undefined : null;
   };
 
-  // A yes keeps the fact as it was before it, to be taken back: what is forgotten goes from there too, or it would come back.
+  // What a yes was said with has the details the fact had then, also those its own paper does not give: a forgotten one goes from there as well (the row it keeps is done in `cleanUndo`).
   if (forgetting && hasTable(db, "suggestions")) for (const keep of into.keys()) {
-    const names = filledNames(keep);
-    for (const { id, undo: raw } of db.prepare("SELECT id, undo FROM suggestions WHERE undo IS NOT NULL AND json_extract(undo, '$.nodeId') = ? AND json_type(undo, '$.node') = 'object'").all(keep) as Array<{ id: number; undo: string }>) {
-      const undo = JSON.parse(raw) as { node: Record<string, unknown>; change?: Record<string, unknown> }, { node, change } = undo, attributes = parse(node.attributes);
-      for (const key of NODE_CELLS) if (!isEmpty(key, node[key])) {
-        const value = wanted({ version: false, id: keep, key }, node[key]);
-        if (value !== undefined) node[key] = value === null && key === "evidence_refs" ? "[]" : value;
-      }
-      for (const name of names) {
-        const had = part(attributes, name), value = isEmpty(name, had) ? undefined : wanted({ version: false, id: keep, key: `.${name}` }, had);
-        if (value === undefined) continue;
-        for (const one of name === "since" ? SINCE : [name]) delete attributes[one];
-        if (value !== null) Object.assign(attributes, name === "since" ? value : { [name]: value });
-      }
-      node.attributes = JSON.stringify(attributes);
-      // What the yes was said with has the details the fact had then, also those its own paper does not give.
-      if (change) for (const [key, field] of Object.entries(FIELD)) if (!isEmpty(key, change[field]) && wanted({ version: false, id: keep, key }, change[field]) !== undefined) delete change[field];
+    for (const { id, undo: raw } of db.prepare("SELECT id, undo FROM suggestions WHERE undo IS NOT NULL AND json_extract(undo, '$.nodeId') = ? AND json_type(undo, '$.change') = 'object'").all(keep) as Array<{ id: number; undo: string }>) {
+      const undo = JSON.parse(raw) as { change: Record<string, unknown> }, { change } = undo;
+      for (const [key, field] of Object.entries(FIELD)) if (!isEmpty(key, change[field]) && wanted({ version: false, id: keep, key }, change[field]) !== undefined) delete change[field];
       const left = JSON.stringify(undo);
       if (left !== raw) db.prepare("UPDATE suggestions SET undo = ? WHERE id = ?").run(left, id);
     }

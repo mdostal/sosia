@@ -1126,6 +1126,8 @@ interface Undo {
   /** What the yes set aside. */
   setAside: number[];
   change: Change;
+  /** What of `change` was filled in from the record: neither the suggestion nor the owner gave it. */
+  filed?: string[];
   /** A yes to words on a facet: how the facet stood before, without its words. What the yes added is in `change`. */
   facet?: { had: Pick<CareerFacetValue, "status" | "source" | "updatedAt"> | null };
 }
@@ -1725,7 +1727,9 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
   // "This is another one": the certificates it could have been, so that the two stay two.
   const apart = change.kind === "certification" && !before && (fresh || onto === "new") ? factMatches(change, identities).sure.map((other) => other.id) : [];
   const carried = carryMarks(db, beside, [...(before ? [] : [node.id]), ...(madeEmployer && createdEmployer ? [madeEmployer.id] : [])], now);
-  const undo: Undo = { seq, nodeId: node.id, node: before, yes: yesBefore, added, marked, setAside: against, change, certificateEdges, employerEdges, ...(madeEmployer ? { madeEmployer } : {}), ...(beside.length ? { beside } : {}), ...(apart.length ? { apart } : {}), ...(carried.length ? { carried } : {}) };
+  // `change` is filled up from the record: what stood there is not the owner's word, and goes when its own source is forgotten (join-held.ts).
+  const filed = (["summary", "from", "to", "issuer", "credentialId"] as const).filter((field) => { const value = (change as Partial<CertificateFact>)[field]; return value && !ownerHad.some((had) => had[field] === value); });
+  const undo: Undo = { seq, nodeId: node.id, node: before, yes: yesBefore, added, marked, setAside: against, change, ...(filed.length ? { filed } : {}), certificateEdges, employerEdges, ...(madeEmployer ? { madeEmployer } : {}), ...(beside.length ? { beside } : {}), ...(apart.length ? { apart } : {}), ...(carried.length ? { carried } : {}) };
   db.prepare("UPDATE suggestions SET state = 'yes', decided_at = ?, undo = ?, accepted_by = 'owner' WHERE id = ?").run(now, JSON.stringify(undo), row.id);
   clearUndone(db, row, change, kept, identities);
   return { id: row.id, link: `sosia:fact/${node.id}` };
