@@ -145,9 +145,9 @@ test("keyboard flow: start -> Home status -> deep link back -> Stop -> Go on -> 
   await openAdd(page);
   await section.getByRole("button", { name: "Go on" }).click();
   await expect(section.getByRole("heading", { name: "All 4 papers are read" })).toBeVisible({ timeout: 15_000 });
-  await expect(section.getByRole("link", { name: /taken in automatically/i })).toHaveAttribute("href", "#/waiting?tab=auto");
-  await expect(section.getByRole("link", { name: /open questions waiting for you/i })).toHaveAttribute("href", "#/waiting");
-  await expect(section.getByRole("link", { name: /facts with one source so far/i })).toHaveAttribute("href", "#/record?view=facts&sort=proof");
+  // Nothing that is zero is listed: this reading took nothing in and asks nothing.
+  await expect(section.getByRole("link", { name: /taken in automatically|open questions? waiting/i })).toHaveCount(0);
+  await expect(section.getByText("Nothing asks for you.")).toBeVisible();
   await section.getByRole("button", { name: "Which papers are read" }).click();
   await expect(section.getByRole("button", { name: "Going (0)" })).toBeVisible();
 
@@ -156,7 +156,7 @@ test("keyboard flow: start -> Home status -> deep link back -> Stop -> Go on -> 
   const doneLine = page.getByRole("region", { name: "Reading finished" });
   await expect(doneLine).toBeVisible();
   await expect(doneLine).not.toHaveClass(/\bmo-appear\b/);
-  await expect(doneLine.getByRole("link", { name: /taken in/i })).toHaveAttribute("href", "#/waiting?tab=auto");
+  await expect(doneLine).not.toContainText(/\b0 /);
   await doneLine.getByRole("button", { name: "Close" }).click();
   await expect(doneLine).toHaveCount(0);
   await page.reload();

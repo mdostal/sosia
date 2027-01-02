@@ -343,7 +343,7 @@ describe("job cards on Waiting, keyboard order, focus & timeline deep-links (rt-
     expect(screen.queryByRole("heading", { level: 2, name: "Overflow Co" })).toBeNull();
 
     // Open source from card 1 -> Open the paper -> SourcePanel -> Escape returns focus to opener
-    await user.click(screen.getByRole("button", { name: "Source 1: paper-1.txt, line 1" }));
+    await user.click(screen.getByRole("button", { name: "Source 1: paper-1.txt" }));
     const openPaper = screen.getByRole("button", { name: "Open the paper" });
     openPaper.focus();
     await user.keyboard("{Enter}");

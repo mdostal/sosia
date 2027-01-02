@@ -135,6 +135,8 @@ test("three: in the right column on a wide window, after Try a question on a pho
 test("the walk: an answer on Home closes it on the page and in Waiting, and Undo brings it back in all three", async ({ page, serve }) => {
   const served = await serve("questions");
   await openHome(page, served);
+  // The wide menu has the number too, and it comes a moment after the screen.
+  await expect(page.locator("nav").first()).toContainText("waiting for your yes");
   const badge = await page.locator("nav").first().innerText();
   await question(page, "Larkspur Maps").getByRole("button", { name: "Choose 2019" }).click();
   await expect(block(page).getByText("Saved: 2019")).toBeFocused();
@@ -155,7 +157,7 @@ test("the walk: an answer on Home closes it on the page and in Waiting, and Undo
   await page.getByRole("button", { name: "Undo" }).click();
   await expect(question(page, "Larkspur Maps").getByRole("heading")).toBeFocused();
   await expect(block(page)).toContainText("Undone. Everything is back as it was.");
-  expect(await page.locator("nav").first().innerText(), "a question adds nothing to the badge").toBe(badge);
+  await expect.poll(() => page.locator("nav").first().innerText(), "a question adds nothing to the badge").toBe(badge);
   article = await openPage(other, served, "Larkspur Maps");
   await expect(article.locator(".pg-conflict").getByRole("button", { name: "Choose 2018" })).toBeVisible();
   await other.goto(`${new URL(served.url).origin}/#/waiting`);

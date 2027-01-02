@@ -57,7 +57,7 @@ Visitors to your website can chat with your twin. It answers in the first person
    ```
 
    The tag puts the chat in a sandboxed frame right after itself.
-6. In Sosia, open Waiting and link your website under "From your website" with its address and the owner token.
+6. In Sosia, open Add and link your website under "From your website" with its address and the owner token.
 
 ## The model
 

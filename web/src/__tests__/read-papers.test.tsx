@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ReadingView } from "../api/reading.ts";
 import { HomeReadingLine } from "../parts/ReadPapers.tsx";
+import { readStopHeading } from "../parts/states.ts";
 import { readRoute } from "../route.ts";
 import { Add } from "../screens/Add.tsx";
 import { fakeServer } from "./fake-server.ts";
@@ -124,6 +125,128 @@ describe("Read my papers on Add (rt-74)", () => {
     // The website: its pages are found from here (rt-70), and one page is still added by its address
     expect(within(section).getByRole("button", { name: "Add another page by its address." })).toBeTruthy();
     expect(within(section).getByRole("button", { name: "Find more pages" })).toBeTruthy();
+  });
+
+  // With a model on this computer nothing is sent, so no sentence may say or suggest it; with one online the words stay.
+  describe("says what is sent, and only what is sent (visual check of slice 2, finding 7)", () => {
+    const HERE = { who: "the model on this computer", here: true, provider: "ollama", model: "made-up-small" };
+    const ONLINE = { who: "your Claude", here: false, provider: "claude", model: "sonnet" };
+    const receipt = { passesOpen: true, takenIn: 2, questions: 3, oneSource: 4 };
+    const cases: Array<[string, Partial<ReadingView>]> = [
+      ["before", {}],
+      ["fresh", { state: "done", hasStarted: true, read: 3, left: 4 }],
+      ["going", { state: "going", hasStarted: true, current: "cedar-notes.txt" }],
+      ["limit", { state: "limit", hasStarted: true, read: 1, stopCode: "too_many", stopped: "Your plan's limit was reached. What was found is kept; Sosia will try again later or when you press Go on." }],
+      ["offline", { hasStarted: true, read: 1, stopCode: "offline", stopped: "The model could not be reached." }],
+      ["signed out", { hasStarted: true, read: 1, stopCode: "not_signed_in", stopped: "Sign in to your model first." }],
+      ["not running", { hasStarted: true, read: 1, stopCode: "model_not_running", stopped: "The model is not running right now." }],
+      ["stopped by the owner", { hasStarted: true, byOwner: true, read: 1 }],
+      ["some not read", { hasStarted: true, stopCode: "incomplete", read: 3, left: 1, failed: [{ link: "sosia:document/4", name: "cedar-notes.txt", kind: "notes", reason: "The answer could not be used." }], receipt }],
+      ["done", { state: "done", hasStarted: true, read: 4, left: 0, receipt }],
+      ["nothing", { left: 0, goes: [] }],
+    ];
+
+    for (const [name, over] of cases) {
+      it(`on this computer: ${name}`, async () => {
+        const user = userEvent.setup();
+        fakeServer(baseAddReplies(makeView({ model: HERE, ...over })));
+        render(<Add onSessionEnded={() => {}} />);
+        const section = await screen.findByRole("region", { name: "Read my papers" });
+        await waitFor(() => expect(section.querySelector("#read-now")).not.toBeNull());
+        const opener = within(section).queryAllByRole("button", { name: /^(See which papers|Which papers are read|See held papers)$/ })[0];
+        if (opener) await user.click(opener);
+        const words = section.textContent!.replace("Nothing is sent off this computer.", "");
+        expect(words).not.toMatch(/\bsen[dt]\b|your plan|your Claude/i);
+      });
+    }
+
+    it("on this computer: papers are read or held, not sent", async () => {
+      const user = userEvent.setup();
+      fakeServer(baseAddReplies(makeView({ model: HERE })));
+      render(<Add onSessionEnded={() => {}} />);
+      const section = await screen.findByRole("region", { name: "Read my papers" });
+      expect(await within(section).findByText("4 papers will be read.")).toBeTruthy();
+      expect(within(section).getByText("1 paper is held, not read.")).toBeTruthy();
+      await user.click(within(section).getByRole("button", { name: "See which papers" }));
+      expect(await within(section).findAllByText("Will be read")).toHaveLength(4);
+    });
+
+    it("online: the same papers are sent, and the card says to whom", async () => {
+      const user = userEvent.setup();
+      fakeServer(baseAddReplies(makeView({ model: ONLINE })));
+      render(<Add onSessionEnded={() => {}} />);
+      const section = await screen.findByRole("region", { name: "Read my papers" });
+      expect(await within(section).findByText("4 papers will be sent.")).toBeTruthy();
+      expect(within(section).getByText("1 paper is held, not sent.")).toBeTruthy();
+      expect(section.textContent).toContain("Each paper goes to your Claude.");
+      await user.click(within(section).getByRole("button", { name: "See which papers" }));
+      expect(await within(section).findAllByText("Will be sent")).toHaveLength(4);
+    });
+
+    it("does not say that all waits for a yes while lines are taken in by themselves", async () => {
+      fakeServer(baseAddReplies(makeView({ model: ONLINE, receipt })));
+      render(<Add onSessionEnded={() => {}} />);
+      const section = await screen.findByRole("region", { name: "Read my papers" });
+      await within(section).findByText("4 papers will be sent.");
+      expect(section.textContent).not.toContain("What is found waits for your yes");
+    });
+
+    it("says that Heimdall passes the papers on", async () => {
+      fakeServer(baseAddReplies(makeView({ model: { who: "Heimdall", here: false, provider: "heimdall", model: "auto" } })));
+      render(<Add onSessionEnded={() => {}} />);
+      const section = await screen.findByRole("region", { name: "Read my papers" });
+      await within(section).findByText("4 papers will be sent.");
+      expect(section.textContent).toContain("Each paper goes through Heimdall to the company of whichever of your plans it picks.");
+    });
+
+    it("with nobody chosen it promises neither", async () => {
+      fakeServer(baseAddReplies(makeView({ model: null })));
+      render(<Add onSessionEnded={() => {}} />);
+      const section = await screen.findByRole("region", { name: "Read my papers" });
+      expect(await within(section).findByText("4 papers wait to be read.")).toBeTruthy();
+      expect(within(section).getByText("1 paper is held, not read.")).toBeTruthy();
+    });
+
+    it("a limit names the button that stands there", async () => {
+      fakeServer(baseAddReplies(makeView({ state: "limit", hasStarted: true, read: 1, stopCode: "too_many", model: ONLINE, stopped: "Your plan's limit was reached. What was found is kept; Sosia will try again later or when you press Go on." })));
+      render(<Add onSessionEnded={() => {}} />);
+      expect(await screen.findByText("Your plan's limit was reached. What was found is kept. Sosia tries again later by itself.")).toBeTruthy();
+      expect(screen.queryByText(/press Go on/)).toBeNull();
+    });
+
+    it("a stop is named with a capital, and an unknown model is not called 'not running'", () => {
+      expect(readStopHeading("model_not_running", HERE.who)).toBe("The model on this computer is not running");
+      expect(readStopHeading("unknown_model", ONLINE.who)).toBe("Reading stopped");
+    });
+  });
+
+  describe("lists nothing that is zero at the end (finding 16)", () => {
+    const end = (receipt: ReadingView["receipt"]): Partial<ReadingView> => ({ state: "done", hasStarted: true, read: 4, left: 0, receipt });
+
+    it("on Add", async () => {
+      fakeServer(baseAddReplies(makeView(end({ passesOpen: true, takenIn: 0, questions: 0, oneSource: 4 }))));
+      render(<Add onSessionEnded={() => {}} />);
+      await screen.findByRole("heading", { name: "All 4 papers are read" });
+      const section = screen.getByRole("region", { name: "Read my papers" });
+      expect([...section.querySelectorAll(".receipt a")].map((a) => a.textContent)).toEqual(["4 facts with one source so far"]);
+      expect(within(section).getByText("Nothing asks for you.")).toBeTruthy();
+    });
+
+    it("on Add with nothing at all", async () => {
+      fakeServer(baseAddReplies(makeView(end({ passesOpen: true, takenIn: 0, questions: 0, oneSource: 0 }))));
+      render(<Add onSessionEnded={() => {}} />);
+      await screen.findByRole("heading", { name: "All 4 papers are read" });
+      expect(document.querySelector(".receipt")).toBeNull();
+      expect(screen.getByText("Nothing asks for you.")).toBeTruthy();
+    });
+
+    it("on Home", async () => {
+      fakeServer({ "/api/reading": { body: makeView(end({ passesOpen: true, takenIn: 0, questions: 0, oneSource: 0 })) } });
+      render(<HomeReadingLine onSessionEnded={() => {}} />);
+      const region = await screen.findByRole("region", { name: "Reading finished" });
+      expect(region.querySelector("p")!.textContent).toBe("Finished reading your papers. Nothing asks for you.");
+      expect(region.textContent).not.toMatch(/\b0\b/);
+    });
   });
 
   it("shows Choose a model before reading when no model is saved", async () => {

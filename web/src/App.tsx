@@ -2,7 +2,7 @@
 // A window without a key says so and takes the code the terminal shows.
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { ApiError, get, getKey, onGoneBack, start, takeCodeFromAddress, type Page } from "./api.ts";
+import { ApiError, get, getKey, onChanged, onGoneBack, start, takeCodeFromAddress } from "./api.ts";
 import { applyMotionChoice } from "./motion.ts";
 import { applyTheme, type Theme } from "./theme.ts";
 import { Busy } from "./parts/Busy.tsx";
@@ -25,12 +25,10 @@ import { Settings } from "./screens/Settings.tsx";
 import { Sides } from "./screens/Sides.tsx";
 import { WhoMaySee } from "./screens/WhoMaySee.tsx";
 import { Timeline } from "./screens/Timeline.tsx";
-import { Waiting } from "./screens/Waiting.tsx";
+import { Waiting, type WaitingTotal } from "./screens/Waiting.tsx";
 
 /** checking: key in hand, checking status before mounting the frame (so a gone-back twin never flashes it). ended: a key stopped working. code_needed: no key and no code. code_used: the code in the address was refused. */
 type Phase = "starting" | "checking" | "ready" | "ended" | "code_needed" | "code_used";
-/** As many as the Waiting screen reads of each list. */
-const WAITING_LIMIT = 100;
 
 export function App() {
   const [phase, setPhase] = useState<Phase>("starting");
@@ -91,22 +89,30 @@ export function App() {
     };
   }, [phase, goneBack, round, route.screen]);
 
-  // More carries the count of what waits for the owner's yes, as the Waiting screen counts it: facts and
-  // suggestions, read again on every screen. A full page of either shows as "100+".
-  const [waiting, setWaiting] = useState({ n: 0, more: false });
+  // The menu, More and the Waiting screen say one number: what waits for the owner's yes, the lines of the job cards
+  // too. It is read again on every screen, and soon after a change.
+  const [waiting, setWaiting] = useState<WaitingTotal | null>(null);
   useEffect(() => {
     if (phase !== "ready" || goneBack) return;
-    let live = true;
-    // With no twin yet (first run, a restore under way) there is nothing to count, and nothing is asked.
-    get<{ twin: unknown }>("/api/status")
-      .then(async ({ twin }) => {
-        if (!twin) return live && setWaiting({ n: 0, more: false });
-        const [facts, suggestions] = await Promise.all([get<Page<unknown>>("/api/facts", { waiting: 1, limit: WAITING_LIMIT }), get<Page<unknown>>("/api/waiting", { limit: WAITING_LIMIT })]);
-        if (live) setWaiting({ n: facts.items.length + suggestions.items.length, more: facts.next !== null || suggestions.next !== null });
-      })
-      .catch(() => undefined);
+    let asked = 0;
+    const read = () => {
+      const mine = ++asked;
+      get<{ waiting: number }>("/api/waiting/count")
+        .then((answer) => mine === asked && setWaiting({ n: answer.waiting }))
+        .catch(() => undefined);
+    };
+    read();
+    // Nothing is drawn at the change itself: the screen that made it is just then putting its focus where it belongs.
+    let soon: ReturnType<typeof setTimeout> | undefined;
+    const stop = onChanged(() => {
+      asked += 1;
+      clearTimeout(soon);
+      soon = setTimeout(read, 200);
+    });
     return () => {
-      live = false;
+      asked = -1;
+      clearTimeout(soon);
+      stop();
     };
   }, [phase, goneBack, round, route.screen]);
 
@@ -144,10 +150,10 @@ export function App() {
     );
   }
   return (
-    <Frame current={phase === "ready" ? navOf(route) : null} voice={voice || route.screen === "voice"} waiting={waiting.n} waitingMore={waiting.more}>
+    <Frame current={phase === "ready" ? navOf(route) : null} voice={voice || route.screen === "voice"} waiting={waiting?.n ?? 0}>
       {phase === "ready" && <Busy key={`busy-${round}`} onLeft={changed} />}
       {phase === "ready" && <Update />}
-      {phase === "ready" && <Screen key={round} route={route} onSessionEnded={ended} onChanged={changed} onGoneBack={wentBack} />}
+      {phase === "ready" && <Screen key={round} route={route} waiting={waiting} onSessionEnded={ended} onChanged={changed} onGoneBack={wentBack} />}
       {(phase === "ended" || phase === "code_needed" || phase === "code_used") && (
         <>
           <h1>Your twin</h1>
@@ -176,12 +182,12 @@ function focusTitle(): void {
 
 const navOf = (route: Route): NavId => (route.screen === "recording" ? "record" : route.screen === "sides" || route.screen === "seen" || route.screen === "public" || route.screen === "neighbours" ? "settings" : route.screen);
 
-function Screen({ route, onSessionEnded, onChanged, onGoneBack: wentBack }: { route: Route; onSessionEnded: () => void; onChanged: () => void; onGoneBack: () => void }) {
+function Screen({ route, waiting, onSessionEnded, onChanged, onGoneBack: wentBack }: { route: Route; waiting: WaitingTotal | null; onSessionEnded: () => void; onChanged: () => void; onGoneBack: () => void }) {
   if (route.screen === "record") return <Record open={route.open} view={route.view} sort={route.sort} only={route.only} onSessionEnded={onSessionEnded} />;
   if (route.screen === "talk") return <Chat ask={route.ask} onSessionEnded={onSessionEnded} />;
   if (route.screen === "map") return <SkillMap onSessionEnded={onSessionEnded} />;
-  if (route.screen === "add") return <Add open={route.open ?? null} focusReading={Boolean(route.read)} forFact={route.forFact ?? null} onSessionEnded={onSessionEnded} />;
-  if (route.screen === "waiting") return <Waiting card={route.card ?? null} tab={route.tab ?? null} judge={route.judge ?? false} onSessionEnded={onSessionEnded} />;
+  if (route.screen === "add") return <Add open={route.open ?? null} focusReading={Boolean(route.read)} atSite={Boolean(route.site)} forFact={route.forFact ?? null} onSessionEnded={onSessionEnded} />;
+  if (route.screen === "waiting") return <Waiting card={route.card ?? null} tab={route.tab ?? null} judge={route.judge ?? false} total={waiting} onSessionEnded={onSessionEnded} />;
   if (route.screen === "voice") return <HowYouSound onSessionEnded={onSessionEnded} />;
   if (route.screen === "timeline") return <Timeline at={route.at} open={route.open} onSessionEnded={onSessionEnded} />;
   if (route.screen === "settings") return <Settings section={route.section ?? null} onSessionEnded={onSessionEnded} onGoneBack={wentBack} />;

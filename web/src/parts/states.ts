@@ -1,5 +1,5 @@
 import type { Hold, HoldReason } from "../api/papers.ts";
-import type { ReadingSourceKind, ReadingStopCode, SourceKindId } from "../api/reading.ts";
+import type { ReadingModelInfo, ReadingSourceKind, ReadingStopCode, SourceKindId } from "../api/reading.ts";
 
 // The words for every shared state (ap-01, .pHive/design/app-look/11-states.html).
 // Each one says what happened and what to do. Unknown is never "no".
@@ -614,6 +614,46 @@ export const READ_MIRROR_HEAD = "Your twin is a copy from GigRadar.";
 export const READ_MIRROR_BODY = "Reading is done on your own twin; make this one your own in Settings first.";
 export const READ_LOAD_FAILED = "Sosia could not look at your papers.";
 export const READ_START_FAILED = "Sosia could not start reading.";
+export const READ_NOTHING_ASKS = "Nothing asks for you.";
+
+/** What happens to a paper, by where the chosen model runs: with one on this computer nothing is ever "sent". */
+export type ReadingWhere = "here" | "online" | "nobody";
+export const readWhere = (model: ReadingModelInfo | null): ReadingWhere => (model === null ? "nobody" : model.here ? "here" : "online");
+
+export const READ_WHERE: Readonly<Record<ReadingWhere, { goes: (n: number) => string; held: (n: number) => string; row: string; nothing: string; notStarted: string }>> = {
+  here: {
+    goes: (n) => `${readPlural(n, "paper")} will be read.`,
+    held: (n) => `${readPlural(n, "paper is", "papers are")} held, not read.`,
+    row: "Will be read",
+    nothing: "Nothing to read",
+    notStarted: "Nothing was read, and nothing was changed.",
+  },
+  online: {
+    goes: (n) => `${readPlural(n, "paper")} will be sent.`,
+    held: (n) => `${readPlural(n, "paper is", "papers are")} held, not sent.`,
+    row: "Will be sent",
+    nothing: "Nothing to send",
+    notStarted: "Nothing was sent, and nothing was changed.",
+  },
+  nobody: {
+    goes: (n) => `${readPlural(n, "paper waits", "papers wait")} to be read.`,
+    held: (n) => `${readPlural(n, "paper is", "papers are")} held, not read.`,
+    row: "Not read yet",
+    nothing: "Nothing to read",
+    notStarted: "Nothing was read, and nothing was changed.",
+  },
+};
+
+/** Who reads, and what leaves this computer. That all waits for a yes is said only while nothing is taken in by itself. */
+export function readModelSays(model: ReadingModelInfo | null, allWaits: boolean): string | null {
+  if (!model) return null;
+  if (model.here) return `Nothing is sent off this computer. Sosia reads them with ${model.who}.`;
+  const to = model.provider === "heimdall" ? "through Heimdall to the company of whichever of your plans it picks" : `to ${model.who}`;
+  return `Each paper goes ${to}.${allWaits ? " What is found waits for your yes." : ""}`;
+}
+
+export const readLimitSays = (model: ReadingModelInfo | null): string =>
+  `${model?.here ? "The model on this computer takes no more for now." : "Your plan's limit was reached."} What was found is kept. Sosia tries again later by itself.`;
 export const READ_STOP_FAILED = "Sosia could not stop reading.";
 export const READ_CLOSE_OFFERED = (ofName: string): string => `Offered, not read. Close to ${ofName}, which is longer.`;
 
@@ -731,7 +771,7 @@ export function readStopHeading(code: ReadingStopCode | null, who: string | null
   if (code === "not_signed_in") return `Sign in to ${label}`;
   if (code === "bad_key") return `Check the key for ${label}`;
   if (code === "offline") return `Cannot reach ${label}`;
-  if (code === "model_not_running" || code === "unknown_model") return `${who ? label : "Your model"} is not running`;
+  if (code === "model_not_running") return `${label.charAt(0).toUpperCase()}${label.slice(1)} is not running`;
   if (code === "no_model") return "Choose a model before reading";
   return "Reading stopped";
 }

@@ -415,6 +415,11 @@ for (const scheme of ["light", "dark"] as const) {
     await counts(page);
     const to = (hash: string) => page.evaluate((h) => void (location.hash = h), hash);
     await to("#/public");
+    // Nothing would go at first, so there is nothing to say yes to until the owner says something about themself.
+    await expect(page.getByText(/^Nothing would go yet/)).toBeVisible();
+    await expect(page.getByRole("button", { name: /Yes, write/ })).toHaveCount(0);
+    await page.getByLabel("The name to show").fill("Made-up Maker");
+    await page.getByRole("button", { name: "Save" }).click();
     await page.getByRole("button", { name: "Yes, write the copy" }).click();
     await expect(page.getByRole("button", { name: "Yes, write a new copy" })).toBeVisible();
     await to("#/seen");

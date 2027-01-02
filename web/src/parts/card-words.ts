@@ -1,9 +1,11 @@
 // Shared plain words for job cards, opened pages, and card questions (rt-18, Briefs E & F).
 // Pure: no DOM, no API calls. Every screen reads these words from here.
-import type { CertificateChoice, DateCount, LineKind, Question, QuestionKind } from "../api.ts";
+import type { CareerLine, CertificateChoice, DateCount, LineKind, Question, QuestionKind } from "../api.ts";
 
 export const CARD_WORDS = {
   oneSourceSoFar: "one source so far",
+  /** In place of the name that stands in the title already. */
+  thisEmployer: "This employer itself",
   noEmployer: "No employer named",
   noEmployerNote: "These lines came from papers that did not name an employer.",
   giverNote: "Certificate giver — every certificate from this giver stands together here.",
@@ -19,6 +21,7 @@ export const CARD_WORDS = {
   cancel: "Cancel",
   saveValue: "Save",
   undoUntilLeave: "Undo is here until you leave this page.",
+  undoUntilNext: "Undo is here until you go on or leave this page.",
   leftOutWithUnder: "Left out, with what stands under it.",
   lineIsNew: "This line is new, look again",
   couldNotSave: "Sosia could not save this just now. Nothing was changed.",
@@ -171,6 +174,48 @@ export function sourceSays(n: number): string {
 export function yesButtonLabel(ticked: number): string {
   if (ticked <= 0) return "Nothing ticked";
   return ticked === 1 ? "Yes to 1 line" : `Yes to ${ticked} lines`;
+}
+
+/** Beside the yes of a folded card: it is for what stands on the screen and for nothing else. */
+export const notShownWords = (n: number): string => `${n.toLocaleString("en")} more ${n === 1 ? "is" : "are"} not shown, and not part of this yes.`;
+export const showAllLines = (n: number): string => `Show all ${n.toLocaleString("en")}`;
+export const showFirstLines = (n: number): string => `Show the first ${n}`;
+/** After the yes to the lines shown: the card has more. */
+export const moreLinesWait = (n: number): string => `${n.toLocaleString("en")} more ${n === 1 ? "line" : "lines"} of this card ${n === 1 ? "waits" : "wait"}. You have not seen ${n === 1 ? "it" : "them"} yet.`;
+export const showNextLines = (n: number): string => (n === 1 ? "Show it" : "Show the next ones");
+
+/** A line that only says where others belong: it has its yes, and nothing new waits about it. */
+export const isContext = (line: CareerLine): boolean => line.ids.length === 0 && Boolean(line.fact?.confirmed);
+
+/**
+ * The head of a job card, as drawn: when, and how many roles, projects and clients; then how sure. Years are said only
+ * when every role gives them and the sources agree on them. What is zero is left out.
+ */
+export function cardHead(lines: readonly CareerLine[]): { about: string | null; yes: number; waits: number; oneSource: number } {
+  const roles = lines.filter((line) => line.kind === "role");
+  const ends = (end: "from" | "to"): string | null => {
+    const at = (date: string): string => (end === "from" ? dateStartDay(date) : dateEndDay(date));
+    const all = roles.map((role) => role[end].map((one) => one.at));
+    if (!all.length || all.some((dates) => !dates.length)) return null;
+    const far = (dates: string[]): string => dates.reduce((a, b) => (end === "from" ? at(b) < at(a) : at(b) > at(a)) ? b : a);
+    const found = far(all.flat());
+    // The outermost date holds only when a role says just that one: where its sources differ, nobody knows yet.
+    return all.some((dates) => dates.length === 1 && dates[0] === found) ? found : null;
+  };
+  const on = (date: string | null): DateCount[] => (date ? [{ at: date, sources: 1 }] : []);
+  const count = (kind: LineKind, one: string, many: string): string | null => {
+    const n = lines.filter((line) => line.kind === kind).length;
+    return n ? `${n.toLocaleString("en")} ${n === 1 ? one : many}` : null;
+  };
+  const counts = [count("role", "role", "roles"), count("project", "project", "projects"), count("client", "client", "clients"), count("certification", "certificate", "certificates")].filter((one) => one !== null);
+  const counted = counts.length > 1 ? `${counts.slice(0, -1).join(", ")} and ${counts.at(-1)}` : (counts[0] ?? null);
+  const waiting = lines.filter((line) => !isContext(line));
+  return {
+    about: [formatLineDates(on(ends("from")), on(ends("to"))), counted].filter(Boolean).join(", ").replace(/^./, (c) => c.toUpperCase()) || null,
+    yes: lines.length - waiting.length,
+    waits: waiting.length,
+    oneSource: waiting.filter((line) => line.sources === 1 && !line.against && !line.unplaced && !line.question && !line.questions?.length).length,
+  };
 }
 
 export function tickSummaryWords(ticked: number, total: number): string {

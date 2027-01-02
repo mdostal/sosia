@@ -114,7 +114,20 @@ describe("what a card holds", () => {
   it("opens every line: link, document name and passage", () => {
     const a = paper("Potter at Quill Kilns", "cv-one.txt");
     role(`${a}#line=1`, "Potter", "Quill Kilns");
-    expect(line("Quill Kilns", "Potter").places).toEqual([{ link: `${a}#line=1`, name: "cv-one.txt, line 1", passage: "Potter at Quill Kilns" }]);
+    expect(line("Quill Kilns", "Potter").places).toEqual([{ link: `${a}#line=1`, name: "cv-one.txt, line 1", passage: "Potter at Quill Kilns", paper: 1 }]);
+  });
+
+  it("numbers the papers of a card, one number for all lines of a paper and for its close versions", () => {
+    const text = `Potter at Quill Kilns from 2018 to 2020.\nI built the glaze finder at Quill Kilns for two winters.\n${Array.from({ length: 40 }, (_, i) => `Firing ${i} went well, and glaze ${i * 7} held on shelf ${i * 3}.`).join("\n")}`;
+    const long = paper(text, "cv-one.txt"), near = paper(`${text}\nSigned.`, "cv-one-signed.txt"), other = paper("A letter about Quill Kilns and its potter.", "letter.txt");
+    role(`${long}#line=1`, "Potter", "Quill Kilns");
+    role(`${long}#line=2`, "Glazer", "Quill Kilns");
+    role(`${near}#line=1`, "Potter", "Quill Kilns");
+    role(`${other}#line=1`, "Potter", "Quill Kilns");
+    const [card] = read((db) => careerCards(db)).cards;
+    const papers = new Set(card!.lines.flatMap((one) => one.places.map((place) => place.paper)));
+    expect(papers).toEqual(new Set([1, 2]));
+    expect(papers.size).toBe(card!.sources);
   });
 
   it("puts employers with the most distinct sources first, a few at a time, and goes on where it stopped", () => {

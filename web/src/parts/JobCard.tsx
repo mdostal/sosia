@@ -2,7 +2,7 @@
 // Single-source undisputed lines start ticked with "one source so far" (D64).
 // Disputed lines carry NO tick and show Question inline.
 // One Yes button per card; NEVER sends unticked lines as no; batches > 100 lines ends-first.
-import { useEffect, useId, useMemo, useRef, useState, type Ref } from "react";
+import { Fragment, useEffect, useId, useMemo, useRef, useState, type Ref } from "react";
 
 import {
   ApiError,
@@ -12,29 +12,38 @@ import {
   type LineAnswer,
   type LineKind,
   type LineResult,
+  type Place,
   type Question as QuestionData,
 } from "../api.ts";
 import {
   batchProgressWords,
   batchStoppedWords,
   CARD_WORDS,
+  cardHead,
   certificateChoiceWords,
   formatLineDates,
   goOnLabel,
+  isContext,
+  moreLinesWait,
+  notShownWords,
   partialSavedWords,
   savedReceiptHeading,
   SECTION_LABEL,
+  showAllLines,
+  showFirstLines,
+  showNextLines,
   sourceCount,
   tickSummaryWords,
   undoFailedWords,
   untickedWaitingWords,
   yesButtonLabel,
 } from "./card-words.ts";
+import { Shape } from "./Marks.tsx";
 import { Page, type PageGroup, type PageLine, type PageSource } from "./Page.tsx";
 import { openHref } from "../route.ts";
 import { Question, QuestionReceipt, type QuestionSavedPhase } from "./Question.tsx";
 
-export type CardChangeReason = "card-saved" | "card-undone" | "question" | "partial-save";
+export type CardChangeReason = "card-next" | "card-saved" | "card-undone" | "question" | "partial-save";
 
 export interface JobCardProps {
   card: CareerCard;
@@ -43,7 +52,7 @@ export interface JobCardProps {
   fromTimeline?: boolean;
   mirror?: boolean;
   onOpenSource?: (link: string, opener: HTMLElement) => void;
-  onCardChanged?: (card: CareerCard, reason?: CardChangeReason) => void;
+  onCardChanged?: (card: CareerCard, reason?: CardChangeReason) => void | Promise<void>;
   onSessionEnded?: () => void;
   storagePrefix?: string;
 }
@@ -51,6 +60,41 @@ export interface JobCardProps {
 const MAX_BATCH = 100;
 const KIND_ORDER: readonly LineKind[] = ["employer", "role", "project", "outcome", "client", "certification", "tie"];
 const DEFAULT_STORAGE_PREFIX = "sosia-card-ticks:";
+
+/** A long card is folded after this many lines; one that hides only a line or two is shown whole. */
+const FIRST_LINES = 10;
+const FOLD_FROM = 13;
+
+/** What tells one paper from another where the server did not number them: its address without the place in it. */
+const paperKey = (place: Place): string => (place.paper !== undefined ? `#${place.paper}` : place.link.replace(/[#?].*$/, ""));
+/** "harbour-cv.txt, line 12" is the paper harbour-cv.txt. */
+const paperName = (name: string | null): string | null => name?.replace(/, (?:line|slide) \d+$/, "") ?? null;
+
+/** The lines in the order the card shows them: by kind, and a tie right under the line it belongs to. */
+function inOrder(lines: readonly CareerLine[]): CareerLine[] {
+  const there = new Set(lines.map((line) => line.key));
+  const isUnder = (line: CareerLine): boolean => line.kind === "tie" && line.under !== undefined && there.has(line.under);
+  return KIND_ORDER.flatMap((kind) => lines.filter((line) => line.kind === kind && !isUnder(line))).flatMap((line) => [line, ...lines.filter((kid) => isUnder(kid) && kid.under === line.key)]);
+}
+
+/**
+ * The lines a folded card shows: the first ten that wait, and every line one of them stands under or needs. So a yes to
+ * what is shown never rests on a line the owner has not seen.
+ */
+export function firstLines(lines: readonly CareerLine[], more: ReadonlySet<string> = new Set()): ReadonlySet<string> {
+  const byKey = new Map(lines.map((line) => [line.key, line]));
+  const shown = new Set<string>();
+  let waiting = 0;
+  const show = (line: CareerLine | undefined): void => {
+    if (!line || shown.has(line.key)) return;
+    shown.add(line.key);
+    if (!isContext(line)) waiting += 1;
+    for (const key of [...(line.under ? [line.under] : []), ...(line.needs ?? [])]) show(byKey.get(key));
+  };
+  for (const line of inOrder(lines)) if (waiting < FIRST_LINES && !isContext(line)) show(line);
+  for (const key of more) show(byKey.get(key));
+  return shown;
+}
 
 function isTickable(line: CareerLine): boolean {
   // Confirmed context lines with no waiting ids and lines with an open question have no tick.
@@ -164,7 +208,7 @@ type SavePhase =
       message: string;
     }
   | { state: "partial"; savedCount: number; takeBack: number[] }
-  | { state: "saved"; savedCount: number; untickedCount: number; takeBack: number[] }
+  | { state: "saved"; savedCount: number; untickedCount: number; unseenCount: number; takeBack: number[] }
   | {
       state: "undo-error";
       remainingTakeBack: number[];
@@ -173,6 +217,7 @@ type SavePhase =
       returnTo: "saved" | "partial";
       savedCount: number;
       untickedCount: number;
+      unseenCount: number;
       message: string;
     }
   | { state: "error"; message: string };
@@ -256,6 +301,7 @@ export function JobCard({
   const [phase, setPhase] = useState<SavePhase>({ state: "idle" });
   const [undoneNote, setUndoneNote] = useState(false);
   const [undoing, setUndoing] = useState(false);
+  const [goingOn, setGoingOn] = useState(false);
   const [questionReceipts, setQuestionReceipts] = useState<StoredQuestionReceipt[]>([]);
   const [undoneQuestionIds, setUndoneQuestionIds] = useState<ReadonlySet<string>>(() => new Set());
 
@@ -448,19 +494,40 @@ export function JobCard({
     return { receiptByLineKey: byLine, unmatchedReceipts: unmatched };
   }, [card.lines, questionReceipts]);
 
-  // Deduplicate all places on the card into numbered margin sources (1..N).
+  // A long card stands folded, and its yes is for the lines on the screen (`shownKeys`) and no others.
+  const [showAll, setShowAll] = useState(false);
+  const folds = card.lines.length >= FOLD_FROM;
+  const shownKeys = useMemo<ReadonlySet<string>>(
+    () => (folds && !showAll ? firstLines(card.lines, new Set([...Object.keys(changedLines), ...receiptByLineKey.keys()])) : new Set(card.lines.map((l) => l.key))),
+    [card.lines, folds, showAll, changedLines, receiptByLineKey],
+  );
+  const toggleAll = () => {
+    const before = shownKeys;
+    setShowAll(!showAll);
+    // The focus goes to the first line that came, or stays on the button.
+    const first = showAll ? undefined : inOrder(card.lines).find((l) => !before.has(l.key));
+    if (first) setTimeout(() => localHeadingRef.current?.closest(".jc-card")?.querySelector<HTMLElement>(`[data-line-focus="${first.key}"]`)?.focus(), 0);
+  };
+
+  // Every paper once, numbered 1..N in the order the lines name them, with all its words on this card.
   const { pageSources, pageGroups } = useMemo(() => {
-    const srcList: PageSource[] = [];
-    const srcIndex = new Map<string, number>();
-    const refFor = (p: { link: string; name: string | null; passage: string; against?: true }): number => {
-      const k = `${p.link}|${p.passage}|${p.against ? 1 : 0}`;
-      const existing = srcIndex.get(k);
-      if (existing !== undefined) return existing;
-      const n = srcList.length + 1;
-      srcIndex.set(k, n);
-      srcList.push({ n, link: p.link, name: p.name, passage: p.passage, against: p.against });
-      return n;
+    const papers = new Map<string, { n: number; said: Map<string, Place> }>();
+    const refFor = (p: Place): number => {
+      const key = paperKey(p);
+      let paper = papers.get(key);
+      if (!paper) papers.set(key, (paper = { n: papers.size + 1, said: new Map() }));
+      const words = `${p.link}|${p.passage}|${p.against ? 1 : 0}`;
+      if (!paper.said.has(words)) paper.said.set(words, p);
+      return paper.n;
     };
+    for (const line of inOrder(card.lines)) line.places.forEach(refFor);
+    const srcList = [...papers.values()].map(({ n, said }): PageSource => {
+      const all = [...said.values()], first = all[0]!;
+      // Close versions of one paper count as one source; the others are said beside it.
+      const files = new Map(all.map((p) => [p.link.replace(/[#?].*$/, ""), p]));
+      files.delete(first.link.replace(/[#?].*$/, ""));
+      return { n, link: first.link, name: paperName(first.name), passage: first.passage, against: all.every((p) => p.against), said: all, ...(files.size ? { also: [...files.values()] } : {}) };
+    });
 
     const byKind = new Map<LineKind, CareerLine[]>();
     for (const line of card.lines) {
@@ -471,7 +538,9 @@ export function JobCard({
     }
 
     const toPageLine = (line: CareerLine): PageLine => {
-      const refs = line.places.map(refFor);
+      const said: Record<number, Place[]> = {};
+      for (const p of line.places) (said[refFor(p)] ??= []).push(p);
+      const refs = Object.keys(said).map(Number);
       const hasDateQuestion = Boolean(line.questions?.some((q) => q.kind === "dates"));
       const dates = hasDateQuestion ? null : formatLineDates(line.from, line.to);
       const year = line.from[0]?.at.slice(0, 4) ?? line.to[0]?.at.slice(0, 4) ?? null;
@@ -498,10 +567,12 @@ export function JobCard({
       return {
         key: line.key,
         kind: line.kind,
-        name: line.name,
+        // The card is called by this name already.
+        name: line.kind === "employer" && line.name === card.employer ? CARD_WORDS.thisEmployer : line.name,
         dates,
         note,
         refs,
+        said,
         under: line.under,
         year,
         disputed,
@@ -522,12 +593,15 @@ export function JobCard({
           for (const kid of kids) flat.push(toPageLine(kid));
         }
       }
-      groups.push({ id: kind, label: SECTION_LABEL[kind], lines: flat });
+      const shown = flat.filter((line) => shownKeys.has(line.key));
+      if (shown.length) groups.push({ id: kind, label: SECTION_LABEL[kind], lines: shown });
     }
     return { pageSources: srcList, pageGroups: groups };
-  }, [card.lines, childrenByParent, dependentsByKey, lineByKey, ticks, savedKeys, changedLines, mirror]);
+  }, [card.lines, card.employer, childrenByParent, dependentsByKey, lineByKey, ticks, savedKeys, changedLines, mirror, shownKeys]);
 
-  const tickableLines = useMemo(() => card.lines.filter((l) => isTickable(l) && !savedKeys.has(l.key)), [card.lines, savedKeys]);
+  // The yes takes its lines from here: only what is on the screen.
+  const tickableLines = useMemo(() => card.lines.filter((l) => shownKeys.has(l.key) && isTickable(l) && !savedKeys.has(l.key)), [card.lines, shownKeys, savedKeys]);
+  const unseenCount = card.lines.filter((l) => !shownKeys.has(l.key) && !isContext(l)).length;
   const tickedLines = useMemo(() => tickableLines.filter((l) => ticks[l.key]), [tickableLines, ticks]);
   const untickedCount = tickableLines.length - tickedLines.length;
 
@@ -619,12 +693,13 @@ export function JobCard({
     }
 
     clearSavedTicks(sKey);
-    const remainingUnticked = card.lines.filter((l) => isTickable(l) && !doneKeys.has(l.key)).length;
+    const remainingUnticked = card.lines.filter((l) => shownKeys.has(l.key) && isTickable(l) && !doneKeys.has(l.key)).length;
     setQuestionReceipts([]);
     setPhase({
       state: "saved",
       savedCount: doneKeys.size,
       untickedCount: remainingUnticked,
+      unseenCount,
       takeBack: [...new Set(allTakeBack)],
     });
     onCardChanged?.(card, "card-saved");
@@ -637,6 +712,7 @@ export function JobCard({
       returnTo: "saved" | "partial";
       savedCount: number;
       untickedCount: number;
+      unseenCount?: number;
       totalCount?: number;
       prevUndoneCount?: number;
     },
@@ -665,6 +741,7 @@ export function JobCard({
             returnTo: ctx.returnTo,
             savedCount: ctx.savedCount,
             untickedCount: ctx.untickedCount,
+            unseenCount: ctx.unseenCount ?? 0,
             message: undoFailedWords(undone, total, remaining.length),
           });
           return;
@@ -708,6 +785,20 @@ export function JobCard({
     onCardChanged?.(card, "question");
   };
 
+  /** After a yes to the first lines of a folded card: the card is read again, with the next of them. */
+  const goOn = async () => {
+    setGoingOn(true);
+    try {
+      await onCardChanged?.(card, "card-next");
+      setSavedKeys(new Set());
+      setChangedLines({});
+      setPhase({ state: "idle" });
+      setTimeout(() => localHeadingRef.current?.focus(), 0);
+    } finally {
+      setGoingOn(false);
+    }
+  };
+
   // Saved receipt (and saved-receipt undo-error) replaces the card body.
   if (phase.state === "saved" || (phase.state === "undo-error" && phase.returnTo === "saved")) {
     const ReceiptHeading = `h${headingLevel}` as const;
@@ -724,7 +815,8 @@ export function JobCard({
               {savedReceiptHeading(phase.savedCount, card.employer)}
             </ReceiptHeading>
             {phase.untickedCount > 0 && <p>{untickedWaitingWords(phase.untickedCount)}</p>}
-            <p className="soft">{CARD_WORDS.undoUntilLeave}</p>
+            {phase.unseenCount > 0 && <p>{moreLinesWait(phase.unseenCount)}</p>}
+            <p className="soft">{phase.unseenCount > 0 ? CARD_WORDS.undoUntilNext : CARD_WORDS.undoUntilLeave}</p>
             {phase.state === "saved" && phase.takeBack.length > 0 && (
               <button
                 type="button"
@@ -735,10 +827,16 @@ export function JobCard({
                     returnTo: "saved",
                     savedCount: phase.savedCount,
                     untickedCount: phase.untickedCount,
+                    unseenCount: phase.unseenCount,
                   })
                 }
               >
                 {CARD_WORDS.undo}
+              </button>
+            )}
+            {phase.state === "saved" && phase.unseenCount > 0 && onCardChanged && (
+              <button type="button" className="btn mo-press" disabled={undoing || goingOn} onClick={() => void goOn()}>
+                {goingOn ? "Loading…" : showNextLines(phase.unseenCount)}
               </button>
             )}
           </div>
@@ -755,6 +853,7 @@ export function JobCard({
                   returnTo: "saved",
                   savedCount: phase.savedCount,
                   untickedCount: phase.untickedCount,
+                  unseenCount: phase.unseenCount,
                   totalCount: phase.totalCount,
                   prevUndoneCount: phase.undoneCount,
                 })
@@ -768,10 +867,27 @@ export function JobCard({
     );
   }
 
+  const head = cardHead(card.lines);
+  const sure = [
+    head.yes > 0 ? <>You said yes to {head.yes.toLocaleString("en")}</> : null,
+    head.waits > 0 ? <><Shape tone="ask" /> {head.waits.toLocaleString("en")} {head.waits === 1 ? "waits" : "wait"} for you</> : null,
+    head.oneSource > 0 ? <>{head.oneSource.toLocaleString("en")} with one source so far</> : null,
+  ].filter((one) => one !== null);
   const subtitle = (
     <div className="jc-sub">
+      {head.about && <p>{head.about}</p>}
+      {sure.length > 0 && (
+        <p className="soft">
+          {sure.map((one, i) => (
+            <Fragment key={i}>
+              {i > 0 && " · "}
+              {one}
+            </Fragment>
+          ))}
+        </p>
+      )}
       <p className="soft">
-        {sourceCount(card.sources)}
+        {sourceCount(pageSources.length)}
         {card.spellings.length > 1 && ` · also written ${card.spellings.slice(1).join(", ")}`}
       </p>
       {card.of === "none" && <p className="soft">{CARD_WORDS.noEmployerNote}</p>}
@@ -926,6 +1042,7 @@ export function JobCard({
           </button>
           <p id={summaryId} className="soft jc-sum" aria-live="polite">
             {tickSummaryWords(tickedLines.length, tickableLines.length)}
+            {unseenCount > 0 && ` ${notShownWords(unseenCount)}`}
           </p>
         </div>
       )}
@@ -944,6 +1061,13 @@ export function JobCard({
       sources={pageSources}
       onOpenSource={onOpenSource}
       className="jc-card"
+      afterLines={
+        folds ? (
+          <button type="button" className="lk mo-press jc-all" aria-expanded={showAll} onClick={toggleAll}>
+            {showAll ? showFirstLines(FIRST_LINES) : showAllLines(card.lines.length)}
+          </button>
+        ) : undefined
+      }
       renderPrefix={
         mirror
           ? undefined

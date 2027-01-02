@@ -7,7 +7,7 @@ import type { AutoAgain, AutoLog as AutoLogData, AutoLogJob, AutoLogLine, AutoLo
 import { settingsAutomaticHref, waitingJudgeHref } from "../route.ts";
 import { MarkKey, SureMark } from "./Marks.tsx";
 import { AUTO_KIND_WORDS, AUTO_LOG_WORDS, ratedWrongKept } from "./states.ts";
-import { day } from "./Turns.tsx";
+import { formatLongDate, writeOutDates } from "./dates.ts";
 
 const NARROW = "(max-width: 1099px)";
 const PAGE_LIMIT = 50;
@@ -675,7 +675,7 @@ export function AutoLog({ initial, judged, mirror, onOpenSource, onJumpForYou, o
               <span className="auto-line-title">{line.name}</span>
               <span className="auto-line-kind">{kindWord(line.kind)}</span>
             </div>
-            {line.when && <span className="auto-line-when">{line.when}</span>}
+            {line.when && <span className="auto-line-when">{writeOutDates(line.when)}</span>}
             {line.oneSourceNow && !isUndone && <span className="auto-line-one">{AUTO_LOG_WORDS.oneSourceNow}</span>}
             {isKept && <span className="auto-line-kept">{AUTO_LOG_WORDS.keptByYou}</span>}
             {isUndone && <span className="auto-line-undone-note">{AUTO_LOG_WORDS.undone}</span>}
@@ -802,7 +802,7 @@ export function AutoLog({ initial, judged, mirror, onOpenSource, onJumpForYou, o
                 {job.name}
               </h3>
               <p className="auto-detail-meta">
-                Pass {pass.id} · {day(pass.startedAt)} · {AUTO_LOG_WORDS.jobSub(job.count, job.minSources)}
+                Pass {pass.id} · {formatLongDate(pass.startedAt)} · {AUTO_LOG_WORDS.jobSub(job.count, job.minSources)}
               </p>
             </div>
             {!mirror && job.jobId !== null && (
@@ -943,7 +943,7 @@ export function AutoLog({ initial, judged, mirror, onOpenSource, onJumpForYou, o
             <div className="auto-pass-head">
               <h2 id={`pass-h-${pass.id}`}>Pass {pass.id}</h2>
               <span className="auto-pass-meta">
-                {day(pass.startedAt)} · {pass.level} · {pass.accepted.toLocaleString("en")}{" "}
+                {formatLongDate(pass.startedAt)} · {pass.level} · {pass.accepted.toLocaleString("en")}{" "}
                 {pass.accepted === 1 ? "line" : "lines"}
               </span>
             </div>
@@ -1093,7 +1093,7 @@ export function AutoLog({ initial, judged, mirror, onOpenSource, onJumpForYou, o
       {!log.enabled && log.offSince && (
         <div className="auto-note is-off" role="status">
           <p>
-            <strong>Off since {day(log.offSince)}.</strong> {AUTO_LOG_WORDS.offNote}
+            <strong>Off since {formatLongDate(log.offSince)}.</strong> {AUTO_LOG_WORDS.offNote}
           </p>
           {!mirror && (
             <div className="auto-acts">

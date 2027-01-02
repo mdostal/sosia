@@ -89,6 +89,32 @@ describe("the public copy", () => {
     expect(await screen.findByText("No piece would go.")).toBeTruthy();
   });
 
+  it("says one sentence and offers no button when nothing would go", async () => {
+    const nothing = { ...PLAN, about: { name: "", offers: "", reach: "" }, pieces: [], skills: [], out: { private: 0, described: 0, unmarked: 4, changed: 0, held: 0, unnamedClient: 0, unconfirmed: 0 } };
+    fakeServer({ "/api/public": { body: nothing } });
+    const { unmount } = render(<Public onSessionEnded={() => {}} />);
+    expect(await screen.findByText(/^Nothing would go yet/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Yes, write/ })).toBeNull();
+    expect(screen.queryByRole("region", { name: "What stays out" })).toBeNull();
+    expect(screen.queryByText(/No piece would go|No skill would go/)).toBeNull();
+    // What a yes would bring in is still named.
+    expect(screen.getByRole("link", { name: "skill: Kiln firing" })).toBeTruthy();
+    unmount();
+
+    // A copy that is out there and must be replaced can still be replaced by an empty one.
+    fakeServer({ "/api/public": { body: { ...nothing, copies: [{ file: "/made-up/public.db", madeAt: "2026-12-01T10:00:00Z", state: "replace", goes: 1, new: 0, missing: false }] } } });
+    render(<Public onSessionEnded={() => {}} />);
+    expect(await screen.findByRole("button", { name: "Yes, write a new copy" })).toBeTruthy();
+  });
+
+  it("names only what really stays out, never a zero", async () => {
+    fakeServer({ "/api/public": { body: PLAN } });
+    render(<Public onSessionEnded={() => {}} />);
+    const out = await screen.findByRole("region", { name: "What stays out" });
+    expect(within(out).getByText("3 private pieces")).toBeTruthy();
+    expect(out.textContent).not.toMatch(/\b0 /);
+  });
+
   it("saves what the owner offers and how to reach them", async () => {
     const { calls } = fakeServer({
       "/api/public": { body: PLAN },

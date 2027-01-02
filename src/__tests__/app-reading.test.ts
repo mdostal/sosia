@@ -245,6 +245,8 @@ describe("reading routes (/api/reading, rt-74)", () => {
     expect(modelInfoFor(null)).toBeNull();
     expect(modelInfoFor({ provider: "claude", model: "sonnet" })).toMatchObject({ who: "your Claude", here: false });
     expect(modelInfoFor({ provider: "ollama", model: "llama3" })).toMatchObject({ who: "the model on this computer", here: true });
+    // Ollama also passes some models on to its own servers; those papers leave this computer.
+    for (const model of ["made-up:cloud", "made-up:120b-cloud"]) expect(modelInfoFor({ provider: "ollama", model })).toMatchObject({ who: "Ollama's cloud", here: false });
     expect(modelInfoFor({ provider: "openai", model: "gpt-4o" })).toMatchObject({ who: "OpenAI", here: false });
     expect(modelInfoFor({ provider: "anthropic", model: "claude-sonnet" })).toMatchObject({ who: "Anthropic", here: false });
     expect(modelInfoFor({ provider: "google", model: "gemini" })).toMatchObject({ who: "Google", here: false });

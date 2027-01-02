@@ -3,7 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { CareerCard, CareerLine, CertificateChoice, Question } from "../api.ts";
-import { buildSaveBatches, JobCard } from "../parts/JobCard.tsx";
+import { cardHead } from "../parts/card-words.ts";
+import { buildSaveBatches, firstLines, JobCard } from "../parts/JobCard.tsx";
 import { fakeServer } from "./fake-server.ts";
 
 const keyOf = (n: number) => n.toString(16).padStart(32, "0");
@@ -254,6 +255,8 @@ describe("JobCard (rt-18, all 13 states & invariants)", () => {
     });
 
     render(<JobCard card={makeCard(lines)} />);
+    // The yes is for what was shown, so all lines are shown first.
+    await user.click(screen.getByRole("button", { name: "Show all 130" }));
     await user.click(screen.getByRole("button", { name: "Yes to 130 lines" }));
 
     // Batch 1 (100) saved, batch 2 (30) failed -> stopped state with Go on button
@@ -646,5 +649,122 @@ describe("a certificate that could be one of several on file", () => {
     render(<JobCard mirror card={makeCard([line([choice(7), choice(8)])])} />);
     expect(screen.getByRole("group", { name: "Which certificate is this?" })).toBeTruthy();
     expect(screen.queryByRole("radio")).toBeNull();
+  });
+});
+
+describe("a long card is folded, and its yes is for what was shown", () => {
+  const saves = () =>
+    fakeServer({
+      "/api/career-cards": (_url, init) => {
+        const sent = JSON.parse(String(init.body)) as { lines: Array<{ key: string }> };
+        return { body: { lines: sent.lines.map((l, i) => ({ key: l.key, state: "saved", fact: i + 1, takeBack: [i + 1] })) } };
+      },
+    });
+  const sentKeys = (calls: ReturnType<typeof fakeServer>["calls"]): string[] => calls.filter((c) => c.url.pathname === "/api/career-cards").flatMap((c) => (JSON.parse(String(c.init.body)) as { lines: Array<{ key: string }> }).lines.map((l) => l.key));
+  const many = (n: number): CareerLine[] => Array.from({ length: n }, (_, i) => makeLine(i + 1, { kind: "project", name: `Project ${i + 1}` }));
+
+  it("shows ten of 130, says how many are not shown, and sends the ten and no other", async () => {
+    const user = userEvent.setup(), { calls } = saves(), changed = vi.fn();
+    render(<JobCard card={makeCard(many(130))} onCardChanged={changed} />);
+    expect(screen.getAllByRole("checkbox")).toHaveLength(10);
+    expect(screen.getByText("10 of 10 ticked. 120 more are not shown, and not part of this yes.")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Yes to 10 lines" }));
+    expect(await screen.findByRole("heading", { name: "Saved 10 lines for Gullwing Ferries." })).toBeTruthy();
+    expect(sentKeys(calls)).toEqual(many(10).map((l) => l.key));
+    expect(screen.getByText("120 more lines of this card wait. You have not seen them yet.")).toBeTruthy();
+    // The next ones are read from the server again.
+    await user.click(screen.getByRole("button", { name: "Show the next ones" }));
+    expect(changed).toHaveBeenLastCalledWith(expect.anything(), "card-next");
+  });
+
+  it("has all lines in its yes once they are shown, and only the first again when it is folded", async () => {
+    const user = userEvent.setup();
+    saves();
+    render(<JobCard card={makeCard(many(30))} />);
+    await user.click(screen.getByRole("button", { name: "Show all 30" }));
+    expect(screen.getAllByRole("checkbox")).toHaveLength(30);
+    expect(screen.getByRole("button", { name: "Yes to 30 lines" })).toBeTruthy();
+    await vi.waitFor(() => expect(document.activeElement?.textContent).toBe("Project 11"));
+    await user.click(screen.getByRole("button", { name: "Show the first 10" }));
+    expect(screen.getByRole("button", { name: "Yes to 10 lines" })).toBeTruthy();
+  });
+
+  it("shows what a shown line stands under or needs, so a yes rests on no line the owner has not seen", () => {
+    const lines = [...many(20), ...Array.from({ length: 5 }, (_, i) => makeLine(100 + i, { kind: "client", name: `Client ${i}` }))];
+    // The second project rests on the last client, far below the fold.
+    lines[1] = { ...lines[1]!, needs: [keyOf(104)] };
+    const shown = firstLines(lines);
+    expect(shown.has(keyOf(104))).toBe(true);
+    for (const line of lines) if (shown.has(line.key)) for (const need of [...(line.needs ?? []), ...(line.under ? [line.under] : [])]) expect(shown.has(need)).toBe(true);
+    saves();
+    render(<JobCard card={makeCard(lines)} />);
+    expect(screen.getByRole("checkbox", { name: "Client 4" })).toBeTruthy();
+  });
+
+  it("counts ten lines that wait: what has its yes already does not fill the fold", () => {
+    const filed = Array.from({ length: 12 }, (_, i) => makeLine(200 + i, { kind: "role", name: `Role ${i}`, ids: [], fact: { id: i, link: `sosia:fact/${i}`, name: `Role ${i}`, confirmed: true, from: null, to: null } }));
+    saves();
+    render(<JobCard card={makeCard([...filed, ...many(20)])} />);
+    expect(screen.getByRole("button", { name: "Yes to 10 lines" })).toBeTruthy();
+  });
+
+  it("shows a card of 12 lines whole", () => {
+    saves();
+    render(<JobCard card={makeCard(many(12))} />);
+    expect(screen.getAllByRole("checkbox")).toHaveLength(12);
+    expect(screen.queryByRole("button", { name: /^Show all/ })).toBeNull();
+  });
+});
+
+describe("the head and the papers of a card", () => {
+  it("lists each paper once, as many as the head says, and a number opens the words of its own line", async () => {
+    const user = userEvent.setup(), open = vi.fn();
+    const at = (file: number, line: number, passage: string, paper: number) => ({ link: `sosia:document/${file}#line=${line}`, name: `paper-${file}.txt, line ${line}`, passage, paper });
+    fakeServer({});
+    render(
+      <JobCard
+        card={makeCard([
+          makeLine(1, { name: "Deck hand", places: [at(1, 1, "Deck hand, it says.", 1), at(2, 4, "The same in a copy.", 1)] }),
+          makeLine(2, { name: "Night lead", places: [at(1, 7, "Night lead, it says.", 1), at(3, 1, "No night lead.", 2)].map((p, i) => (i ? { ...p, against: true as const } : p)) }),
+        ])}
+        onOpenSource={open}
+      />,
+    );
+    expect(screen.getByText("2 sources")).toBeTruthy();
+    const list = screen.getByRole("region", { name: /^Sources \(2\)/ });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(2);
+    expect(within(list).getByText("2 lines here · + 1 close version")).toBeTruthy();
+    const line = screen.getByText("Night lead").closest("li")!;
+    await user.click(within(line).getByRole("button", { name: "Source 1: paper-1.txt" }));
+    expect(screen.getByText("Night lead, it says.")).toBeTruthy();
+    expect(screen.queryByText("Deck hand, it says.")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Open the paper" }));
+    expect(open).toHaveBeenCalledWith("sosia:document/1#line=7", expect.anything());
+    expect(within(line).getByRole("button", { name: "Source 2: paper-3.txt, says no" })).toBeTruthy();
+  });
+
+  it("names the employer once: its own line says what it is, and its tick still says the name", () => {
+    fakeServer({});
+    render(<JobCard card={makeCard([makeLine(1, { kind: "employer", name: "Gullwing Ferries", from: [], to: [] }), makeLine(2, { kind: "role", name: "Deck hand" })])} />);
+    expect(screen.getAllByText("Gullwing Ferries")).toHaveLength(1);
+    expect(screen.getByText("This employer itself")).toBeTruthy();
+    expect(screen.getByRole("checkbox", { name: "Gullwing Ferries" })).toBeTruthy();
+  });
+
+  const on = (at: string) => [{ at, sources: 1 }];
+  it("says when, how many of what, and how sure; nothing that is zero", () => {
+    const yes = makeLine(9, { kind: "client", ids: [], fact: { id: 9, link: "sosia:fact/9", name: "North Bay", confirmed: true, from: null, to: null } });
+    const lines = [makeLine(1, { from: on("2012-09"), to: on("2015") }), makeLine(2, { from: on("2015"), to: on("2018-02"), sources: 1 }), makeLine(3, { kind: "project" }), yes];
+    expect(cardHead(lines)).toEqual({ about: "Sep 2012 to Feb 2018, 2 roles, 1 project and 1 client", yes: 1, waits: 3, oneSource: 1 });
+    fakeServer({});
+    const { container } = render(<JobCard card={makeCard([makeLine(1)])} />);
+    expect(container.querySelector(".jc-sub")!.textContent).toBe("2019 to 2022, 1 role 1 waits for you1 source");
+  });
+
+  it("says no years the sources do not agree on, or that a role does not give", () => {
+    const two = [...on("2011"), ...on("2012")];
+    expect(cardHead([makeLine(1, { from: two, to: on("2013") })]).about).toBe("Until 2013, 1 role");
+    expect(cardHead([makeLine(1, { from: on("2009"), to: on("2012") }), makeLine(2, { from: two, to: [...on("2012"), ...on("2013")] })]).about).toBe("From 2009, 2 roles");
+    expect(cardHead([makeLine(1, { from: on("2009"), to: on("2012") }), makeLine(2, { from: [], to: [] })]).about).toBe("2 roles");
   });
 });

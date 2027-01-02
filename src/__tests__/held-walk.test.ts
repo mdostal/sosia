@@ -162,6 +162,7 @@ const READ: Record<string, () => string[]> = {
   "/api/update": () => ["/api/update"],
   "/api/upgrade/back": () => ["/api/upgrade/back"],
   "/api/waiting": () => [`/api/waiting?limit=${LIMIT}`],
+  "/api/waiting/count": () => ["/api/waiting/count"],
   "/healthz": () => ["/healthz"],
 };
 /** A body may be made from the reply before it. */
