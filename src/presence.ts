@@ -77,8 +77,8 @@ export function lookAround(graph: Unfiltered, root: number): Around {
       if (direct && (graph.heldPaper(`edge:${tie.id}`) || (hidden && graph.hasPaper(`edge:${tie.id}`)))) mark("sources", true);
       // A technology's years are those of its work: where work with a date is held, so is the date.
       if (direct && hidden && TECH.has(rootKind) && WORK.has(other.kind)) markDates(other);
-      // So are those of an employer and a technology where a role's dates are.
-      if (direct && (TECH.has(rootKind) || rootKind === "employer")) markDates(other.datesHeld);
+      // So are those of a technology, and of an employer that has no date of its own, where a role's dates are.
+      if (direct && (TECH.has(rootKind) || (rootKind === "employer" && !rootNode.from && !rootNode.to))) markDates(other.datesHeld);
       if (!visited.has(otherId) && FOLLOW[rootKind]?.[from.kind]?.includes(other.kind)) {
         visited.add(otherId);
         queue.push({ id: otherId, kind: other.kind, hidden });

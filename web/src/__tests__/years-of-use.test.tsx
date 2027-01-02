@@ -1,5 +1,5 @@
 // "What you worked with" on today's timeline (rt-50, briefs A and B). All people, firms and products are made up.
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -114,6 +114,18 @@ const CAREER_SPANS: SpansAnswer = {
   undrawn: 0,
   trays: EMPTY_TRAYS,
 };
+
+/** The same bars of a technology that only waiting words name: it has no page of its own, so its paper opens. */
+const WAITING_ONLY: SpansAnswer = { ...CAREER_SPANS, rows: CAREER_SPANS.rows.map((row) => makeRow(-row.skill, row.name, row.spans)) };
+
+/** A technology's page as /api/opened gives it. */
+const openedSkill = (id: number, name: string, more: Record<string, unknown> = {}) => ({
+  fact: { id, link: `sosia:fact/${id}`, kind: "skill", name, from: null, to: null, state: "yes", takenIn: false },
+  groups: [{ kind: "employers", lines: [{ name: "Gullwing Ferries", link: "sosia:fact/301", state: "yes", takenIn: false, from: "2009-04", to: "2012-08", sources: [] }] }],
+  numbered: [],
+  held: 0,
+  ...more,
+});
 
 function baseRoutes(spans: SpansAnswer | (() => { status?: number; body: unknown }) = CAREER_SPANS, extra: Routes = {}): Routes {
   return {
@@ -381,7 +393,7 @@ describe("What you worked with (rt-50)", () => {
 
   it("opens the paper at its line in SourcePanel with the holding sentence, and Escape returns focus to the bar", async () => {
     const user = userEvent.setup();
-    const server = fakeServer(baseRoutes());
+    const server = fakeServer(baseRoutes(WAITING_ONLY));
     render(<Timeline at={null} onSessionEnded={() => {}} />);
 
     const heading = await screen.findByRole("heading", { level: 2, name: "What you worked with" });
@@ -429,7 +441,7 @@ describe("What you worked with (rt-50)", () => {
   it("opens on a copy of GigRadar and says why it cannot write, without Hold in the panel", async () => {
     const user = userEvent.setup();
     fakeServer(
-      baseRoutes(CAREER_SPANS, {
+      baseRoutes(WAITING_ONLY, {
         "/api/status": { body: { twin: { ...STATUS, mode: "mirror" } } },
       }),
     );
@@ -512,7 +524,7 @@ describe("What you worked with (rt-50)", () => {
   it("closes an orphaned SourcePanel and returns focus to All when collapsing #yu-rest", async () => {
     const user = userEvent.setup();
     const rows: SpanRow[] = Array.from({ length: 15 }, (_, i) =>
-      makeRow(3000 + i, `Tool ${String(i + 1).padStart(2, "0")}`, [
+      makeRow(-3000 - i, `Tool ${String(i + 1).padStart(2, "0")}`, [
         makeSpan({
           from: "2009-04",
           to: i < 12 ? "2016-02" : "2010-04",
@@ -564,7 +576,7 @@ describe("What you worked with (rt-50)", () => {
   it("marks the background inert when SourcePanel opens as a phone dialog and restores on Escape", async () => {
     const user = userEvent.setup();
     setPhone();
-    fakeServer(baseRoutes());
+    fakeServer(baseRoutes(WAITING_ONLY));
     render(<Timeline at={null} onSessionEnded={() => {}} />);
 
     const heading = await screen.findByRole("heading", { level: 2, name: "What you worked with" });
@@ -599,5 +611,67 @@ describe("What you worked with (rt-50)", () => {
     const barsKey = within(group).getByRole("list", { name: "What the bars mean" });
     expect(barsKey.textContent).toContain("Years of a job you said yes to");
     expect(barsKey.textContent).not.toContain("Dates of a project");
+  });
+
+  describe("a technology on file opens its page under its own row (rt-81)", () => {
+    afterEach(() => history.replaceState(null, "", "/"));
+    const pageIn = (row: Element | null) => row?.querySelector("#tl-opened-page") ?? null;
+
+    it("from a bar and from its name, closes on a second press, and gives the focus back", async () => {
+      const user = userEvent.setup();
+      fakeServer(baseRoutes(CAREER_SPANS, { "/api/opened/101": { body: openedSkill(101, "Ledgerline") } }));
+      render(<Timeline at={null} onSessionEnded={() => {}} />);
+      const name = (await screen.findByRole("heading", { level: 3, name: "Ledgerline" })).querySelector("button")!;
+      const row = name.closest("li")!;
+      const bar = row.querySelectorAll<HTMLButtonElement>("button.it.use")[1]!;
+      await user.click(bar);
+      const title = await screen.findByRole("heading", { name: "Ledgerline", level: 4 });
+      expect(pageIn(row)).toBeTruthy();
+      expect(screen.queryByRole("complementary", { name: "Source" })).toBeNull();
+      await waitFor(() => expect(document.activeElement).toBe(title));
+      expect(await screen.findByText(/Used in 1 job, Apr 2009 to Aug 2012/)).toBeTruthy();
+      expect(location.hash).toBe("#/timeline?open=sosia%3Afact%2F101");
+      // Name and bars all say that it is open, and each closes it.
+      expect([...row.querySelectorAll("[data-explain]")].map((one) => one.getAttribute("aria-expanded"))).toEqual(["true", "true", "true"]);
+      await user.click(bar);
+      expect(pageIn(row)).toBeNull();
+      await waitFor(() => expect(document.activeElement).toBe(bar));
+      expect(location.hash).toBe("#/timeline");
+
+      await user.click(name);
+      await screen.findByText(/Used in 1 job/);
+      await user.keyboard("{Escape}");
+      expect(pageIn(row)).toBeNull();
+      await waitFor(() => expect(document.activeElement).toBe(name));
+    });
+
+    it("by its address, also in the closed list, and closing that list closes the page", async () => {
+      const user = userEvent.setup();
+      const rows: SpanRow[] = Array.from({ length: 15 }, (_, i) =>
+        makeRow(3000 + i, `Tool ${String(i + 1).padStart(2, "0")}`, [makeSpan({ from: "2009-04", to: i < 12 ? "2016-02" : "2010-04", work: 201, via: "sosia:fact/201", viaName: "Systems developer" })]),
+      );
+      fakeServer(baseRoutes({ rows, held: 0, undrawn: 0, trays: EMPTY_TRAYS }, { "/api/opened/3014": { body: openedSkill(3014, "Tool 15") } }));
+      history.replaceState(null, "", "/#/timeline?open=sosia:fact/3014");
+      render(<Timeline at={null} open="sosia:fact/3014" onSessionEnded={() => {}} />);
+      const title = await screen.findByRole("heading", { name: "Tool 15", level: 4 });
+      const all = screen.getByRole("button", { name: "All 15 technologies" });
+      expect(all.getAttribute("aria-expanded")).toBe("true");
+      expect(title.closest("#yu-rest [data-row-key]")!.getAttribute("data-row-key")).toBe("skill:3014");
+      await user.click(all);
+      expect(document.getElementById("tl-opened-page")).toBeNull();
+      expect(all.getAttribute("aria-expanded")).toBe("false");
+      await waitFor(() => expect(document.activeElement).toBe(all));
+    });
+
+    it("on a phone too, under its item in the list", async () => {
+      const user = userEvent.setup();
+      setPhone();
+      fakeServer(baseRoutes(CAREER_SPANS, { "/api/opened/101": { body: openedSkill(101, "Ledgerline") } }));
+      render(<Timeline at={null} onSessionEnded={() => {}} />);
+      const item = (await screen.findByRole("heading", { level: 3, name: "Ledgerline" })).closest("li")!;
+      await user.click(item.querySelector<HTMLButtonElement>("button.role")!);
+      await screen.findByRole("heading", { name: "Ledgerline", level: 4 });
+      expect(pageIn(item)).toBeTruthy();
+    });
   });
 });

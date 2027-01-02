@@ -17,6 +17,8 @@ export interface Served {
   readerAddress?: string;
   /** "release-d" only: expected number of free non-close papers read on the rich career. */
   expectedRead?: number;
+  /** "pieces" only: each piece's address by its name. */
+  links?: Record<string, string>;
 }
 
 const SERVE = fileURLToPath(new URL("./serve.ts", import.meta.url));

@@ -44,7 +44,7 @@ import {
 } from "../parts/timeline-rows.ts";
 import { Trays } from "../parts/Trays.tsx";
 import { heldSays } from "../parts/Turns.tsx";
-import { YearsOfUse, type OpenBarRequest, type SpansLoaded, type WorkPlace } from "../parts/YearsOfUse.tsx";
+import { skillKey, YearsOfUse, type OpenBarRequest, type SpansLoaded, type TechPage, type WorkPlace } from "../parts/YearsOfUse.tsx";
 import { missing } from "../parts/missing.ts";
 import { readRoute } from "../route.ts";
 
@@ -349,14 +349,15 @@ function elementFor(want: WantFocus, state: OpenedPageState["state"] | undefined
     return left ?? page?.querySelector<HTMLElement>(".pg-title") ?? null;
   }
   const q = (selector: string) => document.querySelector<HTMLElement>(selector);
-  if (want.kind === "row") return (want.key ? q(`[data-row-key="${CSS.escape(want.key)}"] [data-explain^="emp:"]`) : null) ?? q(".tl-sect-h") ?? q("h1");
+  if (want.kind === "row") return (want.key ? q(`[data-row-key="${CSS.escape(want.key)}"] :is([data-explain^="emp:"], [data-explain^="skill:"])`) : null) ?? q(".tl-sect-h") ?? q("h1");
   if (want.opener?.isConnected) return want.opener;
   const link = CSS.escape(want.link);
   return (
     (want.triggerId ? q(`[data-explain="${CSS.escape(want.triggerId)}"]`) : null) ??
     q(`[data-explain="${CSS.escape(`work:${want.link}`)}"]`) ??
     q(`[data-employer="${link}"] [data-explain^="emp:"]`) ??
-    q(`[data-works~="${link}"] [data-explain^="emp:"]`)
+    q(`[data-works~="${link}"] [data-explain^="emp:"]`) ??
+    q(`[data-explain="${CSS.escape(want.link.replace("sosia:fact/", "skill:"))}"]`)
   );
 }
 
@@ -667,7 +668,9 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
         pendingScrollAnchor.current = { rowKey: req.rowKey, beforeTop: rowEl.getBoundingClientRect().top };
       }
       const currentTop = pageStack.at(-1)?.link;
-      if (currentTop === req.link) {
+      // A technology's page may stand open under a job it was followed from: a press on its own row brings it here.
+      const elsewhere = req.rowKey.startsWith("skill:") && document.getElementById("tl-opened-page")?.closest<HTMLElement>("[data-row-key]")?.dataset.rowKey !== req.rowKey;
+      if (currentTop === req.link && !elsewhere) {
         // Pressing the already-open row/bar toggles it closed and restores focus.
         setPageStack([]);
         setPageAnchor(null);
@@ -721,10 +724,11 @@ export function Timeline({ at, open: openProp = null, onSessionEnded }: { at: st
     });
   }, [addressFrom, loadOpenedPage, writeHash]);
 
-  const closePage = useCallback(() => {
+  /** `to`: what was pressed, where that is not the page's own Close. */
+  const closePage = useCallback((to?: HTMLElement | null) => {
     const link = pageStack[0]?.link ?? "";
     const pressed = pageAnchor?.link === link ? pageAnchor : null;
-    wantFocus.current = link ? { kind: "button", link, opener: pressed?.opener, triggerId: pressed?.triggerId } : null;
+    wantFocus.current = link ? { kind: "button", link, opener: to ?? pressed?.opener, triggerId: pressed?.triggerId } : null;
     setPageStack([]);
     setPageAnchor(null);
     setPageState(null);
@@ -944,7 +948,7 @@ interface DrawnProps {
   onOpenJobPage: (req: { link: string; rowKey: string; triggerId: string; opener: HTMLElement | null; title?: string }) => void;
   onFollowPage: (link: string) => void;
   onBackPage: () => void;
-  onClosePage: () => void;
+  onClosePage: (to?: HTMLElement | null) => void;
   onRetryPage: () => void;
   shown: string[];
   scale: TimelineScale;
@@ -1077,18 +1081,28 @@ function Drawn(props: DrawnProps) {
   const activePageLink = pageStack.at(-1)?.link ?? null;
   hasRow.current = (link) => findRowForOpenLink(grouped, link) !== null;
 
+  /** Each technology that has a row under "What you worked with", by its link. */
+  const techRows = useMemo(
+    () => new Map(spansLoaded.state === "ready" ? spansLoaded.data.rows.filter((row) => row.skill > 0 && row.spans.some((one) => one.from)).map((row) => [`sosia:fact/${row.skill}`, skillKey(row)]) : []),
+    [spansLoaded],
+  );
   // The one way a row is found, for a press, Back, Forward and a direct address alike: the opened
   // piece's own row, else that of the page it was followed from.
   const resolvedPageRowKey = useMemo(() => {
     if (!activePageLink) return null;
-    const own = findRowForOpenLink(grouped, activePageLink, pageState?.link === activePageLink ? pageState.data?.groups : undefined);
+    const data = pageState?.link === activePageLink ? pageState.data : undefined;
+    const aJob = data?.fact.kind === "employer" || data?.fact.kind === "role";
+    const own = findRowForOpenLink(grouped, activePageLink, aJob ? data.groups : undefined);
     if (own) return own;
-    for (const { link } of [...pageStack].reverse()) {
+    const before = [...pageStack.map(({ link }) => link).reverse(), ...(addressFrom ? [addressFrom] : [])];
+    for (const link of before) {
       const row = findRowForOpenLink(grouped, link);
       if (row) return row;
     }
-    return addressFrom ? findRowForOpenLink(grouped, addressFrom) : null;
-  }, [activePageLink, addressFrom, grouped, pageStack, pageState]);
+    // Under no job: the row of the technology itself, or of the one it was followed from.
+    for (const link of before) if (techRows.has(link)) return techRows.get(link)!;
+    return data ? findRowForOpenLink(grouped, activePageLink, data.groups) : null;
+  }, [activePageLink, addressFrom, grouped, pageStack, pageState, techRows]);
 
   const summary = useMemo(() => timelineSummary(grouped, span), [grouped, span]);
   // The tray of work without dates holds what the chart does not show, and nothing it does.
@@ -1110,7 +1124,7 @@ function Drawn(props: DrawnProps) {
   const backEntry = pageStack.length > 1 ? pageStack.at(-2) : undefined;
   const backLabel = backEntry?.title ? `Back to ${backEntry.title}` : "Back";
 
-  const renderOpenedPage = (narrow: boolean, headingLevel: 3 | 4 = 4) => {
+  const renderOpenedPage = (narrow: boolean, headingLevel: 2 | 3 | 4 = 4) => {
     if (!activePageLink || !pageState) return null;
     const opened = pageState.data ? asTheRowSays(pageState.data, grouped) : null;
     return (
@@ -1130,12 +1144,20 @@ function Drawn(props: DrawnProps) {
         focusByParent
         backLabel={backLabel}
         onBack={pageStack.length > 1 ? onBackPage : undefined}
-        onClose={onClosePage}
+        onClose={() => onClosePage()}
         onOpen={onFollowPage}
         onRetry={onRetryPage}
         onOpenSource={onOpen}
       />
     );
+  };
+
+  const techPage: TechPage = {
+    link: activePageLink,
+    rowKey: resolvedPageRowKey,
+    render: (level) => renderOpenedPage(false, level),
+    onOpen: onOpenJobPage,
+    onClose: onClosePage,
   };
 
   return (
@@ -1167,6 +1189,7 @@ function Drawn(props: DrawnProps) {
           pendingScrollAnchor={pendingScrollAnchor}
           renderOpenedPage={renderOpenedPage}
           onOpenJobPage={onOpenJobPage}
+          onClosePage={onClosePage}
           win={windowOf(scale, effectiveFocus, span.first, span.last)}
           fullWin={fullWin}
           scale={scale}
@@ -1185,7 +1208,7 @@ function Drawn(props: DrawnProps) {
         />
       ) : (
         <>
-          {activePageLink && pageState && <div className="tl-page-solo">{renderOpenedPage(false, 3)}</div>}
+          {activePageLink && pageState && !resolvedPageRowKey?.startsWith("skill:") && <div className="tl-page-solo">{renderOpenedPage(false, 2)}</div>}
           <YearsOfUse
             loaded={spansLoaded}
             workKinds={workKinds}
@@ -1196,6 +1219,7 @@ function Drawn(props: DrawnProps) {
             openId={openId}
             onOpen={onOpenBar}
             onCloseOpen={onCloseBar}
+            page={techPage}
             onRetry={onRetrySpans}
             onSessionEnded={onSessionEnded}
           />
@@ -1230,7 +1254,7 @@ interface ChartProps {
   activePageLink: string | null;
   resolvedPageRowKey: string | null;
   pendingScrollAnchor: React.MutableRefObject<{ rowKey: string; beforeTop: number } | null>;
-  renderOpenedPage: (narrow: boolean, headingLevel?: 3 | 4) => React.ReactNode;
+  renderOpenedPage: (narrow: boolean, headingLevel?: 2 | 3 | 4) => React.ReactNode;
   onOpenJobPage: (req: { link: string; rowKey: string; triggerId: string; opener: HTMLElement | null; title?: string }) => void;
   win: Window;
   fullWin: Window;
@@ -1243,6 +1267,7 @@ interface ChartProps {
   onStep: (by: number) => void;
   onTheme: (link: string) => void;
   onPick: (p: Pick, date: string | null) => void;
+  onClosePage: (to?: HTMLElement | null) => void;
   onOpenBar: (req: OpenBarRequest) => void;
   onCloseBar: (returnTo?: HTMLElement | null) => void;
   onRetrySpans: () => Promise<boolean>;
@@ -1294,6 +1319,7 @@ function Chart(props: ChartProps) {
     onStep,
     onTheme,
     onPick,
+    onClosePage,
     onOpenBar,
     onCloseBar,
     onRetrySpans,
@@ -1838,8 +1864,8 @@ function Chart(props: ChartProps) {
       if (row.datedItems.some((item) => item.link === activePageLink)) return `work:${activePageLink}`;
     }
     if (grouped.learned.some((l) => l.link === activePageLink)) return `work:${activePageLink}`;
-    return null;
-  }, [activePageLink, datedRows, grouped.learned, openId]);
+    return resolvedPageRowKey === activePageLink.replace("sosia:fact/", "skill:") ? resolvedPageRowKey : null;
+  }, [activePageLink, datedRows, grouped.learned, openId, resolvedPageRowKey]);
 
   const renderBarButton = (bar: LaidBar<FactRow>, rowKey: string, row?: EmployerRow<FactRow>, laneTops?: number[]) => {
     const id = `work:${bar.item.link}`;
@@ -2032,10 +2058,19 @@ function Chart(props: ChartProps) {
     );
   };
 
+  const techPage: TechPage = {
+    link: activePageLink,
+    rowKey: resolvedPageRowKey,
+    render: (level) => renderOpenedPage(!wide, level),
+    onOpen: onOpenJobPage,
+    onClose: onClosePage,
+  };
+
   // Unmatched opened page (e.g. direct #/timeline?open=<link> for an undated piece not in any dated row)
   const pageInUnmatchedSlot =
     activePageLink !== null &&
     resolvedPageRowKey !== "learned" &&
+    !resolvedPageRowKey?.startsWith("skill:") &&
     !datedRows.some((r) => r.key === resolvedPageRowKey);
 
   return (
@@ -2070,7 +2105,7 @@ function Chart(props: ChartProps) {
         </div>
       )}
 
-      {pageInUnmatchedSlot && <div className="tl-page-solo">{renderOpenedPage(!wide, 3)}</div>}
+      {pageInUnmatchedSlot && <div className="tl-page-solo">{renderOpenedPage(!wide, 2)}</div>}
 
       {view === "list" ? (
         <>
@@ -2095,6 +2130,7 @@ function Chart(props: ChartProps) {
             openId={openId}
             onOpen={onOpenBar}
             onCloseOpen={onCloseBar}
+            page={techPage}
             onRetry={onRetrySpans}
             onSessionEnded={onSessionEnded}
           />
@@ -2233,7 +2269,7 @@ function Chart(props: ChartProps) {
                         </div>
                       </div>
                     </div>
-                    {isLearnedPageOpen && <div className="tl-row-page">{renderOpenedPage(false, 3)}</div>}
+                    {isLearnedPageOpen && <div className="tl-row-page">{renderOpenedPage(false, 2)}</div>}
                   </li>
                 </ul>
               );
@@ -2298,6 +2334,7 @@ function Chart(props: ChartProps) {
             openId={openId}
             onOpen={onOpenBar}
             onCloseOpen={onCloseBar}
+            page={techPage}
             onRetry={onRetrySpans}
             onSessionEnded={onSessionEnded}
             explainHandled

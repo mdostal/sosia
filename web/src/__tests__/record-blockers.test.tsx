@@ -138,7 +138,7 @@ describe("the fourth review's sentences (rt-82)", () => {
     t.tie(role, client, "client_of");
     const zig = t.node("skill", "Zig");
     t.tie(role, zig, "uses_skill");
-    expect(t.read(client)).toContain("your role Engineer, at Alder and Birch");
+    expect(t.read(client)).toContain("Engineer At Alder and Birch");
     expect(t.read(zig)).not.toContain("Used at 2 jobs");
   });
 });
@@ -176,7 +176,7 @@ describe("the fifth review's sentences (rt-82)", () => {
     const rust = t.node("skill", "Rust");
     t.tie(role, rust, "uses_skill");
     expect(formatTechYears(t.row(rust))).toBe("until 2013");
-    expect(t.read(rust)).toContain("Until 2013");
+    expect(t.read(rust)).toContain("Used in 1 job, until 2013");
     expect(t.read(rust)).not.toMatch(/years not on file/i);
   });
 
@@ -219,14 +219,16 @@ describe("the fifth review's sentences (rt-82)", () => {
     expect(at(zig)).toContain("pg-cols is-single");
   });
 
-  it("names the job with each span of use, and does not say the years twice", () => {
+  it("says the years of use in the head and each with its job in the list, and does not say the years twice", () => {
     const t = twin();
     const rust = t.node("skill", "Rust");
     for (const [name, validFrom, validTo] of [["Alder", "2011", "2012"], ["Birch", "2016", undefined]] as const) {
       const job = t.node("employer", name, { validFrom, ...(validTo ? { validTo } : {}) });
       t.tie(job, rust, "uses_skill");
     }
-    expect(t.read(rust)).toMatch(/Birch: 2016, end not on file; Alder: 2011 to 2012|Alder: 2011 to 2012; Birch: 2016, end not on file/);
+    const said = t.read(rust);
+    expect(said).toContain("Used in 2 jobs, 2011 to 2012 and 2016, end not on file");
+    expect(said).toMatch(/Alder\s+From your time there\s+2011 to 2012.*Birch\s+From your time there\s+from 2016/);
     expect(words(<SkillMeta fact={t.row(rust)} />)).not.toContain("Years used");
   });
 

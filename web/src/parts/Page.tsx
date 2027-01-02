@@ -16,13 +16,15 @@ import {
 } from "react";
 
 import type { PieceState, Place, Question } from "../api.ts";
-import { openOnTimelineHref } from "../route.ts";
+import { openOnTimelineHref, waitingAutoHref, waitingCardHref } from "../route.ts";
 import {
   CARD_WORDS,
   closeVersionsWords,
   heldPiecesCount,
   linesHereWords,
+  otherKindWords,
   sourceSays,
+  talksWords,
 } from "./card-words.ts";
 import {
   dotAfter,
@@ -34,9 +36,11 @@ import {
   timeWords,
   type PieceKind,
 } from "./explain-words.ts";
-import { formatDates } from "./dates.ts";
+import { expiryWords, formatDates, formatShortDate } from "./dates.ts";
 import { emptyWords, flattenOpenedLines, headOf, mapSureState, type TieWords } from "./head-words.ts";
 import { SureMark, ToldMark } from "./Marks.tsx";
+import { missing } from "./missing.ts";
+import { countedWords, isTechnology, usedPlaces } from "./places.ts";
 import { SURE, type SureState, tieWords } from "./states.ts";
 
 // Structurally identical to rt-78's `web/src/api/opened.ts` so opened pages drop in directly.
@@ -64,7 +68,8 @@ export type GroupKind =
   | "certificates"
   | "results"
   | "employers"
-  | "talks";
+  | "talks"
+  | "others";
 
 export interface OpenedLine {
   name: string | null;
@@ -135,6 +140,7 @@ export interface Opened {
     useSpans?: Array<{ from: string | null; to: string | null }>;
     usedAt?: OpenedPlace[];
     clientOf?: Array<{ project?: OpenedPlace; at: OpenedPlace[] }>;
+    certificate?: { issuer: string | null; credentialId: string | null; held?: Array<"issuer" | "credentialId"> };
   };
 }
 
@@ -161,6 +167,8 @@ export interface PageLine {
   note?: string | null;
   /** Quiet words that tell this line apart: its kind, or the employers it belongs to. */
   aside?: string;
+  /** Quiet words before the name: what this line gives of the opened piece. */
+  lead?: string;
   /** How-sure state rendered on opened-page lines. */
   sureState?: SureState | null;
   /** What the mark is about, where that is not the line itself. */
@@ -195,6 +203,8 @@ export interface PageGroup {
   at?: string;
   atId?: number;
   label: string;
+  /** Said after the heading, in place of the number of lines. */
+  count?: string;
   lines: PageLine[];
 }
 
@@ -271,28 +281,59 @@ function groupHeading(factKind: CareerNodeKind, groupKind: GroupKind): string {
     case "roles":
       return "Roles";
     case "projects":
-      return factKind === "client" ? "What you did for them" : "Projects";
+      return factKind === "client" ? "What you did for them" : factKind === "project" ? "Projects tied to it" : "Projects";
     case "technologies":
       if (factKind === "project") return "What you used";
       if (factKind === "certification") return "What it shows that you know";
-      return "Used there";
+      if (factKind === "client") return "What you used";
+      if (factKind === "role" || factKind === "employer") return "Used there";
+      return "Technologies";
     case "clients":
       return "For whom";
     case "certificates":
-      return factKind === "skill" || factKind === "concept" || factKind === "methodology"
+      return isTechnology(factKind)
         ? "Certificates that show it"
         : "Certificates";
     case "results":
       return "What came of it";
     case "employers":
-      if (factKind === "skill" || factKind === "concept" || factKind === "methodology") return "Where you used it";
       if (factKind === "role") return "The job";
       if (factKind === "client") return "Where";
-      if (factKind === "certification") return "Given by";
       return "Where it belongs";
     case "talks":
       return "Also came up in talks";
+    case "others":
+      return "Also tied to";
   }
+}
+
+/** Whether a passage gives this date: its year, and its month where that is known. */
+function saysDate(passage: string, iso: string): boolean {
+  const [year = "", month] = iso.split("-");
+  if (!passage.includes(year)) return false;
+  if (!month) return true;
+  const name = formatShortDate(iso).slice(0, 3).toLowerCase();
+  return passage.includes(`${year}-${month}`) || passage.includes(`${month}/${year}`) || passage.includes(`${month}.${year}`) || new RegExp(`\\b${name}`, "i").test(passage);
+}
+
+/** "What it says": a certificate's own dates, number and giver, each with the papers that give it. */
+function certificateLines(opened: Opened): PageLine[] {
+  const { fact, head, numbered } = opened;
+  const sureState = mapSureState(fact.state, fact.takenIn, fact.conflict, head?.sources ?? numbered.length);
+  const line = (key: string, lead: string, name: string, says: (passage: string) => boolean): PageLine => ({
+    key: `says:${key}`, kind: "says", lead, name, sureState, refs: numbered.filter((one) => !one.against && says(one.passage)).map((one) => one.n),
+  });
+  const words = (value: string) => (passage: string) => passage.toLowerCase().includes(value.toLowerCase());
+  const { issuer, credentialId, held = [] } = head?.certificate ?? { issuer: null, credentialId: null };
+  const unshown = (key: "issuer" | "credentialId", lead: string): PageLine[] =>
+    held.includes(key) ? [{ key: `says:${key}`, kind: "says", lead, name: missing("not_shown", "cell")!, sureState: null, refs: [] }] : [];
+  const to = fact.to === "going" ? null : fact.to;
+  return [
+    ...(fact.from ? [line("from", CARD_WORDS.earned, formatShortDate(fact.from), (p) => saysDate(p, fact.from!))] : []),
+    ...(to ? [line("to", expiryWords(to).startsWith("ran") ? CARD_WORDS.ranOut : CARD_WORDS.runsOut, formatShortDate(to), (p) => saysDate(p, to))] : []),
+    ...(credentialId ? [line("number", CARD_WORDS.certificateNumber, credentialId, words(credentialId))] : unshown("credentialId", CARD_WORDS.certificateNumber)),
+    ...(issuer ? [line("giver", CARD_WORDS.givenBy, issuer, words(issuer))] : unshown("issuer", CARD_WORDS.givenBy)),
+  ];
 }
 
 function subGroupLabel(kind: GroupKind): string {
@@ -631,13 +672,12 @@ export function Page({
       also: s.also,
     }));
 
-    const counts = new Map<number, number>();
-    for (const l of flattenOpenedLines(opened.groups)) {
-      for (const n of new Set(l.sources)) counts.set(n, (counts.get(n) ?? 0) + 1);
-    }
-
+    const aJob = opened.fact.kind === "role" || opened.fact.kind === "employer";
+    const saysNo = new Set(srcs.filter((one) => one.against).map((one) => one.n));
     const convertLine = (line: OpenedLine, keyPrefix: string, idx: number, kind: GroupKind): PageLine => {
-      const sureState = mapSureState(line.state, line.takenIn, line.conflict, line.sources.length);
+      const mapped = mapSureState(line.state, line.takenIn, line.conflict, line.sources.length);
+      // One paper says yes and another no, and nobody decided: the line says so, not only the cross at the number.
+      const sureState = mapped === "waiting" && !aJob && line.sources.some((n) => saysNo.has(n)) ? "disagree" : mapped;
       const nested: PageSubGroup[] | undefined =
         line.under && line.under.length > 0
           ? line.under
@@ -656,10 +696,10 @@ export function Page({
         link: line.link,
         suggestion: line.suggestion,
         dates: line.endDisputed ? timeWords({ from: line.from, to: line.to, endDisputed: true }) : formatDates(line.from, line.to, LASTING.has(kind)),
-        ...(line.sameName || line.ats ? { aside: [line.sameName, line.ats && `At ${line.ats.join(" and ")}`].filter(Boolean).join(" · ") } : {}),
+        ...(line.sameName || line.ats ? { aside: [line.sameName && (kind === "others" ? otherKindWords(line.sameName) : line.sameName), line.ats && `At ${line.ats.join(" and ")}`].filter(Boolean).join(" · ") } : {}),
         sureState,
         // On a job's page the mark at a line is about the tie: to a project of it, or to what was used or met there.
-        ...(sureState === "waiting" && (kind === "projects" || kind === "technologies" || kind === "clients") && (opened.fact.kind === "role" || opened.fact.kind === "employer")
+        ...(sureState === "waiting" && (kind === "projects" || kind === "technologies" || kind === "clients") && aJob
           ? { markSays: tieWords(effectiveCanAnswer, kind) }
           : {}),
         refs: line.sources,
@@ -668,8 +708,26 @@ export function Page({
       };
     };
 
+    // A technology's page: one list of where it was used, oldest first. An employer is the heading of its part; the tie
+    // to your time there, your roles and the projects stand under it, each with its own years and papers.
+    const places = isTechnology(opened.fact.kind) ? usedPlaces(opened) : [];
+    const placeKind = { roles: CARD_WORDS.yourRole, projects: CARD_WORDS.aProject, clients: CARD_WORDS.aClient } as const;
+    const placeLine = ({ kind, line, itself }: (typeof places)[number], idx: number): PageLine => {
+      const made = convertLine(line, "used", idx, kind);
+      if (kind !== "employers") return { ...made, aside: [placeKind[kind], made.aside].filter(Boolean).join(" · ") };
+      const under = (made.nested ?? []).flatMap((sub) => sub.lines.map((one) => (sub.kind === "roles" ? { ...one, aside: [CARD_WORDS.yourRole, one.aside].filter(Boolean).join(" · ") } : one)));
+      const there: PageLine[] = itself ? [{ ...made, key: `${made.key}:itself`, name: CARD_WORDS.fromYourTimeThere, link: undefined, nested: undefined, ...(made.sureState === "waiting" ? { markSays: tieWords(effectiveCanAnswer, "technologies") } : {}) }] : [];
+      return {
+        ...made, dates: null, sureState: null, refs: [], disputed: false,
+        nested: [{ id: `used-${idx}-there`, kind: "projects", label: "", lines: [...there, ...under] }],
+      };
+    };
+    const placed: PageGroup[] = places.length
+      ? [{ id: "used", kind: "employers", label: "Where you used it", count: ((n) => (n ? `in ${n}` : String(places.length)))(countedWords(places)), lines: places.map(placeLine) }]
+      : [];
+    const says = opened.fact.kind === "certification" ? certificateLines(opened) : [];
     const grps: PageGroup[] = opened.groups
-      .filter((g) => g.lines.length > 0)
+      .filter((g) => g.lines.length > 0 && !(places.length && (g.kind === "employers" || g.kind === "roles" || g.kind === "projects" || g.kind === "clients")))
       .map((g) => ({
         id: g.at === undefined ? g.kind : `at-${g.kind}-${g.atId}`,
         kind: g.kind,
@@ -677,6 +735,16 @@ export function Page({
         label: g.at === undefined ? groupHeading(opened.fact.kind, g.kind) : (ELSEWHERE_HEADINGS[g.kind] ?? groupHeading(opened.fact.kind, g.kind)),
         lines: g.lines.map((line, idx) => convertLine(line, g.kind, idx, g.kind)),
       }));
+    grps.unshift(...placed, ...(says.length ? [{ id: "says", label: CARD_WORDS.whatItSays, count: "", lines: says }] : []));
+
+    const counts = new Map<number, number>();
+    const count = (lines: readonly PageLine[]): void => {
+      for (const l of lines) {
+        for (const n of new Set(l.refs)) counts.set(n, (counts.get(n) ?? 0) + 1);
+        for (const sub of l.nested ?? []) count(sub.lines);
+      }
+    };
+    for (const g of grps) count(g.lines);
 
     return {
       sources: srcs,
@@ -996,7 +1064,9 @@ export function Page({
       .join(" ");
 
     const canFollow = Boolean(
-      isOpenedMode && onOpen && line.link && line.link.startsWith("sosia:fact/") && !line.suggestion,
+      isOpenedMode && onOpen && line.link && line.link.startsWith("sosia:fact/") &&
+        // Off a job's page a waiting line may be a place that is on file, and that has a page of its own.
+        (!line.suggestion || (opened && opened.fact.kind !== "employer" && opened.fact.kind !== "role")),
     );
     const refsExpanded = expandedRefs.has(line.key);
     const visibleRefs =
@@ -1028,6 +1098,7 @@ export function Page({
         <div className={`pg-row${isOpenedMode ? " mo-claim" : ""}${linked ? " is-linked" : ""}`}>
           {renderPrefix && <div className="pg-pre">{renderPrefix(line)}</div>}
           <div className="pg-body">
+            {line.lead && <span className="pg-lead">{line.lead} </span>}
             {canFollow ? (
               <a
                 className="pg-a"
@@ -1156,14 +1227,54 @@ export function Page({
         {line.nested && line.nested.length > 0 && (
           <div className="pg-sub-groups">
             {line.nested.map((sub) => (
-              <div key={sub.id} className="pg-sub-group">
-                <span className="pg-sub-k">{sub.label}</span>
+              <div key={sub.id} className={sub.label ? "pg-sub-group" : "pg-sub-group is-plain"}>
+                {sub.label && <span className="pg-sub-k">{sub.label}</span>}
                 <ul className="pg-list pg-sub-list">{sub.lines.map(renderLineItem)}</ul>
               </div>
             ))}
           </div>
         )}
       </li>
+    );
+  };
+
+  /** The talks that name a technology: closed, since talking about it is not using it. A line opens the talk itself. */
+  const renderTalks = (group: PageGroup) => {
+    const open = expandedGroups.has(group.id);
+    return (
+      <div key={group.id} className="pg-sec pg-talks">
+        <button id={`${uid}-sec-${group.id}`} type="button" className="lk mo-press pg-all" aria-expanded={open} aria-controls={`${uid}-talks`} onClick={() => toggleGroupExpand(group.id)}>
+          <svg className="pg-talks-ic" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
+            <path d="M6 3.5L10.5 8 6 12.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+          <span>{talksWords(group.lines.length)}</span>
+        </button>
+        <div id={`${uid}-talks`} hidden={!open}>
+          {open && (
+            <div className="mo-appear">
+              <p className="soft">{CARD_WORDS.talkingIsNotUsing}</p>
+              <ul className="pg-list">
+                {group.lines.map((line) => (
+                  <li key={line.key} className="pg-line">
+                    <div className="pg-row">
+                      <div className="pg-body">
+                        {onOpenSource ? (
+                          <button type="button" className="pg-a pg-talk mo-press" data-link={line.link} onClick={(e) => onOpenSource(line.link!, e.currentTarget)}>
+                            {line.name}
+                          </button>
+                        ) : (
+                          <span className="pg-name">{line.name}</span>
+                        )}
+                        {line.dates && <span className="pg-dates"> {line.dates}</span>}
+                      </div>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      </div>
     );
   };
 
@@ -1229,7 +1340,8 @@ export function Page({
     const isOpenInMargin =
       activeOpenSource !== null && activeOpenSource.n === src.n && effectiveWhere === "margin";
     const isLinked = activeSourceRefs.has(src.n);
-    const lineCount = sourceLineCounts.get(src.n) ?? 0;
+    // A source that says no has its pill: "1 line here" would read as a line it backs.
+    const lineCount = src.against ? 0 : (sourceLineCounts.get(src.n) ?? 0);
     const noId = src.against ? `${uid}-src-no-${src.n}` : undefined;
 
     return (
@@ -1306,6 +1418,16 @@ export function Page({
   const restSources = sources.length > SOURCE_COLLAPSE_AT ? sources.slice(SOURCE_SHOWN_FIRST) : [];
 
   const empty = isOpenedMode && pageState === "ready" && opened ? emptyWords(opened, Boolean(topConflict)) : null;
+  // Of a technology it says where its first list would stand: above what there is beside it.
+  const emptyFirst = Boolean(opened && isTechnology(opened.fact.kind));
+  // What waits on a job's page is answered from its rows; every other page says where.
+  const acts = (() => {
+    if (!opened || pageState !== "ready" || !effectiveCanAnswer || opened.fact.kind === "employer" || opened.fact.kind === "role") return null;
+    const all = flattenOpenedLines(opened.groups.filter((g) => g.kind !== "talks"));
+    const waiting = all.find((line) => line.suggestion && line.state === "waits")?.suggestion;
+    const id = waiting ? Number(waiting.slice(1)) : NaN;
+    return { card: Number.isSafeInteger(id) ? waitingCardHref(id) : null, auto: all.some((line) => line.takenIn && line.state === "taken_in") };
+  })();
   const showMargin = pageState === "ready" && sources.length > 0;
   // A page with no lines has nothing for its sources to stand beside: one column, and no line drawn across to them.
   const oneColumn = !showMargin || (isOpenedMode && groups.length === 0);
@@ -1359,7 +1481,7 @@ export function Page({
 
         {isOpenedMode && explained && (
           <div id={descId} className="pg-meta">
-            <p className="pg-when">{explained.when}</p>
+            {explained.when && <p className="pg-when">{explained.when}</p>}
             {ties.map((tie, i) => (
               <p className="pg-ties" key={i}>
                 {tie.words.map((word, j) =>
@@ -1396,6 +1518,12 @@ export function Page({
               </p>
             )}
           </div>
+        )}
+        {acts && (acts.card || acts.auto) && (
+          <p className="pg-do">
+            {acts.card && <a className="lk mo-press" href={acts.card}>{CARD_WORDS.answerOnTheCard}</a>}
+            {acts.auto && <a className="lk mo-press" href={waitingAutoHref()}>{CARD_WORDS.undoTakenIn}</a>}
+          </p>
         )}
         {mirror && isOpenedMode && <p className="pg-mirror soft">{CARD_WORDS.mirrorPageNotice}</p>}
         {subtitle && <div className="pg-sub">{subtitle}</div>}
@@ -1497,13 +1625,14 @@ export function Page({
             }}
           >
             <div className="pg-claims">
+              {empty && emptyFirst && <p className="pg-none">{empty}</p>}
               {groups
                 .filter((g) => g.at === undefined)
-                .map((g) => (
+                .map((g) => g.kind === "talks" ? renderTalks(g) : (
                   <section key={g.id} className="pg-sec">
                     <SectionHeading id={`${uid}-sec-${g.id}`} tabIndex={-1} className="pg-sec-h">
                       {g.label}
-                      {isOpenedMode && <span className="pg-c"> {g.lines.length}</span>}
+                      {isOpenedMode && g.count !== "" && <span className="pg-c"> {g.count ?? g.lines.length}</span>}
                     </SectionHeading>
                     {renderGroupLines(g)}
                   </section>
@@ -1526,7 +1655,7 @@ export function Page({
                 </section>
               ))}
 
-              {empty && <p className="pg-none">{empty}</p>}
+              {empty && !emptyFirst && <p className="pg-none">{empty}</p>}
               {isOpenedMode && sources.length === 0 && heldCount > 0 && (
                 <p className="pg-held">
                   <SureMark state="held" alone quiet /> <span>{heldPiecesCount(heldCount)}</span>

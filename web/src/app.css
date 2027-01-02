@@ -6319,6 +6319,45 @@ html:has(.yu-axis) {
   padding-top: var(--space-1);
 }
 
+/* What a line gives of the opened piece, before its value. */
+.pg-lead {
+  color: var(--soft);
+  font-size: var(--text-sm);
+}
+
+.pg-do {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-6);
+  margin: var(--space-2) 0 0;
+}
+
+.pg-do .lk {
+  padding-inline: 0;
+}
+
+.pg-talks .pg-all {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.pg-talks-ic {
+  flex: none;
+}
+
+.pg-talks [aria-expanded="true"] .pg-talks-ic {
+  rotate: 90deg;
+}
+
+button.pg-talk {
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
 .pg-sub-list .pg-line {
   border-bottom: 0;
   padding: 2px 0;
@@ -6334,6 +6373,10 @@ html:has(.yu-axis) {
     grid-template-columns: 3.6rem minmax(0, 1fr);
     gap: var(--space-1) var(--space-2);
     align-items: baseline;
+  }
+
+  .pg-sub-group.is-plain {
+    display: block;
   }
 
   .pg-sub-k {
@@ -9758,6 +9801,12 @@ html:has(.tl-axis) {
   position: relative;
   z-index: 3;
   padding: 8px 0 14px;
+}
+
+/* A technology's row is a grid of its own: the page under it takes the whole width. */
+.know2 .row > .tl-row-page {
+  grid-column: 1 / -1;
+  min-width: 0;
 }
 
 .tl-row-page .opened.pg,

@@ -63,7 +63,8 @@ export interface Opened {
     conflict?: Question;
   };
   groups: OpenedGroup[];
-  numbered: Array<Place & { n: number; also: Place[] }>;
+  /** `against`: it says no to what its number stands at. Not told on a job's page. */
+  numbered: Array<Place & { n: number; also: Place[]; against?: true }>;
   held: number;
   head: OpenedHead;
 }
@@ -324,6 +325,9 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
     takenIn: rootStated.takenIn,
   };
 
+  /** A job or a role: the page looks down from it. Every other kind looks to what it is tied to. */
+  const isJob = root.kind === "employer" || root.kind === "role";
+
   // Source numbering helper (1-indexed in first-use order; close versions in `also`).
   interface NumberedEntry {
     n: number;
@@ -332,11 +336,13 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
     passage: string;
     also: Place[];
     seenBases: Set<string>;
+    against?: true;
   }
   const numberedEntries: NumberedEntry[] = [];
   const familyToEntry = new Map<string, NumberedEntry>();
-  const registerSource = (rawSource: string, sourceKind: string | undefined, passage: string, link: string): number => {
-    const family = sourceKey(rawSource, sourceKind);
+  const registerSource = (rawSource: string, sourceKind: string | undefined, passage: string, link: string, against = false): number => {
+    // A paper that says yes to one thing and no to another is two numbers: a cross is never beside its yes.
+    const family = `${against ? "no " : ""}${sourceKey(rawSource, sourceKind)}`;
     const base = stripFragment(rawSource);
     let entry = familyToEntry.get(family);
     if (!entry) {
@@ -347,6 +353,7 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
         passage,
         also: [],
         seenBases: new Set([base]),
+        ...(against ? { against } : {}),
       };
       familyToEntry.set(family, entry);
       numberedEntries.push(entry);
@@ -358,7 +365,7 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
   };
 
   const toNumbered = (): Opened["numbered"] =>
-    numberedEntries.map(({ n, link, name, passage, also }) => ({ n, link, name, passage, also }));
+    numberedEntries.map(({ n, link, name, passage, also, against }) => ({ n, link, name, passage, also, ...(against ? { against } : {}) }));
 
   const loadFreeEvidence = (targets: readonly string[]): Map<string, EvidenceRow[]> => {
     const byTarget = new Map<string, EvidenceRow[]>();
@@ -368,7 +375,7 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
       .all(JSON.stringify(targets)) as unknown as EvidenceRow[];
     for (const row of rows) {
       const evId = Number(row.id);
-      if (aside.has(evId) || row.stance === "denies" || INTERNAL_SOURCE.test(row.source) || evHolds({ id: evId, source: row.source }) !== null) {
+      if (aside.has(evId) || (isJob && row.stance === "denies") || INTERNAL_SOURCE.test(row.source) || evHolds({ id: evId, source: row.source }) !== null) {
         continue;
       }
       const list = byTarget.get(row.target);
@@ -377,6 +384,10 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
     }
     return byTarget;
   };
+
+  /** The numbers of what is written about one fact or tie; the sources that say no come last. */
+  const numbersOf = (rows: readonly EvidenceRow[] = []): number[] =>
+    [false, true].flatMap((against) => rows.filter((ev) => (ev.stance === "denies") === against).map((ev) => registerSource(ev.source, ev.source_kind, ev.passage, evLinkOf(ev), against)));
 
   const evLinkOf = (ev: EvidenceRow): string =>
     ev.source.startsWith("sosia:") || /^https?:\/\//i.test(ev.source) ? ev.source : `sosia:evidence/${ev.id}`;
@@ -417,9 +428,6 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
       ...(row?.certificate ? { certificate: certificateSaid(row.certificate) } : {}),
     };
   };
-
-  /** A job or a role: the page looks down from it. Every other kind looks to what it is tied to. */
-  const isJob = root.kind === "employer" || root.kind === "role";
 
   // ---- Graph traversal (every edge gated by `shows(edge.id)`) ----
   const visiblePairs = new Set<string>();
@@ -1201,9 +1209,7 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
   );
 
   // ---- Assign source numbers in display order and materialize OpenedLines ----
-  const numberOwn = (): void => {
-    for (const ev of evidenceByTarget.get(`node:${root.id}`) ?? []) registerSource(ev.source, ev.source_kind, ev.passage, evLinkOf(ev));
-  };
+  const numberOwn = (): void => void numbersOf(evidenceByTarget.get(`node:${root.id}`));
   // A page that is read from its first line has its own papers last; a certificate's first lines rest on them.
   if (isJob || root.kind === "certification") numberOwn();
 
@@ -1217,16 +1223,8 @@ export function opened(db: DatabaseSync, id: number): Opened | null {
 
   const materializeLine = (cand: LineCandidate): OpenedLine => {
     const nums = new Set<number>();
-    for (const eid of cand.edgeIds) {
-      for (const ev of evidenceByTarget.get(`edge:${eid}`) ?? []) {
-        nums.add(registerSource(ev.source, ev.source_kind, ev.passage, evLinkOf(ev)));
-      }
-    }
-    if (cand.includeNodeEvidence && cand.nodeId !== null) {
-      for (const ev of evidenceByTarget.get(`node:${cand.nodeId}`) ?? []) {
-        nums.add(registerSource(ev.source, ev.source_kind, ev.passage, evLinkOf(ev)));
-      }
-    }
+    for (const eid of cand.edgeIds) for (const n of numbersOf(evidenceByTarget.get(`edge:${eid}`))) nums.add(n);
+    if (cand.includeNodeEvidence && cand.nodeId !== null) for (const n of numbersOf(evidenceByTarget.get(`node:${cand.nodeId}`))) nums.add(n);
     for (const ws of cand.waitingSources) {
       nums.add(registerSource(ws.source, undefined, ws.passage, ws.link));
     }

@@ -38,7 +38,7 @@ export interface OpenedLine {
   sameName?: string;
 }
 
-export type GroupKind = "roles" | "projects" | "technologies" | "clients" | "certificates" | "results" | "employers" | "talks";
+export type GroupKind = "roles" | "projects" | "technologies" | "clients" | "certificates" | "results" | "employers" | "talks" | "others";
 
 export interface OpenedGroup {
   kind: GroupKind;
@@ -76,7 +76,8 @@ export interface Opened {
     endDisputed?: boolean;
   };
   groups: OpenedGroup[];
-  numbered: Array<QuestionPlace & { n: number; also: QuestionPlace[] }>;
+  /** `against`: it says no to what its number stands at. */
+  numbered: Array<QuestionPlace & { n: number; also: QuestionPlace[]; against?: true }>;
   held: number;
   /** The opened thing itself: its row of the list, and what is tied to it. */
   head?: {
@@ -86,6 +87,8 @@ export interface Opened {
     useSpans?: Array<{ from: string | null; to: string | null }>;
     usedAt?: OpenedPlace[];
     clientOf?: Array<{ project?: OpenedPlace; at: OpenedPlace[] }>;
+    /** A certificate's giver and number. `held`: on file, but only a held paper says it. */
+    certificate?: { issuer: string | null; credentialId: string | null; held?: Array<"issuer" | "credentialId"> };
   };
 }
 

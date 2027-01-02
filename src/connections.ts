@@ -163,10 +163,10 @@ export function talksNaming(db: DatabaseSync, node: { id: number; name: string }
   const matcher = new NameMatcher([node]), first = new Map<number, number>();
   const word = keyTokens(foldText(node.name))[0];
   if (!word) return { shown: [], held: 0 };
-  for (const row of db.prepare("SELECT recording_id, seq, text FROM passages WHERE own = 1 ORDER BY recording_id, seq").iterate() as Iterable<{ recording_id: number; seq: number; text: string }>) {
+  // Plain letters need no folding: most turns do not hold the word at all, and stay in the database.
+  const near = db.prepare("SELECT recording_id, seq, text FROM passages WHERE own = 1 AND (instr(lower(text), ?) > 0 OR length(text) <> length(CAST(text AS BLOB))) ORDER BY recording_id, seq");
+  for (const row of near.iterate(word) as Iterable<{ recording_id: number; seq: number; text: string }>) {
     if (first.has(row.recording_id)) continue;
-    // Plain letters need no folding: most turns do not hold the word at all.
-    if (/^[\x00-\x7f]*$/.test(row.text) && !row.text.toLowerCase().includes(word)) continue;
     if (matcher.find(row.text).size) first.set(row.recording_id, row.seq);
   }
   const read = db.prepare("SELECT title, occurred_at FROM episodes WHERE id = ?");

@@ -1070,6 +1070,30 @@ describe("opened from the other end (rt-81)", () => {
     expect(look("Map Guild Certificate").head.certificate).toEqual({ issuer: "Quiet Guild", credentialId: "QG-9" });
   });
 
+  it("gives a source that says no its own number, also when the same paper says yes to something else, and keeps a held one back", () => {
+    const { home, look, ids, edges } = orderbase();
+    const held = addDocument(home, { name: "quiet-no.txt", text: "Orderbase was never used at the press" }, AT);
+    write(home, (db) => {
+      const no = (target: { nodeId: number } | { edgeId: number }, source: string, passage: string) => addCareerEvidence(target, { sourceKind: "document", source, passage, stance: "denies" }, { db, now: NOW });
+      no({ edgeId: edges[0]! }, "notes.txt", "The press never had Orderbase");
+      no({ edgeId: edges[0]! }, `${held.link}#line=1`, "Orderbase was never used at the press");
+      addCareerEvidence({ nodeId: ids["Print orders"]! }, { sourceKind: "document", source: "notes.txt", passage: "Print orders" }, { db, now: NOW });
+      no({ nodeId: ids["Print orders"]! }, "letter.txt", "Print orders was not theirs");
+    });
+    holdPaper(home, held.id);
+    const tree = look("Orderbase");
+    const [corrigan, larkspur] = linesOf(tree, "employers");
+    const against = tree.numbered.filter((one) => one.against);
+    expect(against.map((one) => one.passage)).toEqual(["The press never had Orderbase"]);
+    expect(corrigan!.sources).toContain(against[0]!.n);
+    // The same paper, where it says yes, is another number without the cross.
+    const yes = tree.numbered.find((one) => one.passage === "Print orders, Orderbase");
+    expect(underOf(larkspur!, "projects")[0]!.sources).toEqual([yes!.n]);
+    expect(yes!.against).toBeUndefined();
+    expect(JSON.stringify(tree)).not.toMatch(/quiet-no|never used at the press/);
+    expect(look("Print orders").numbered.filter((one) => one.against).map((one) => one.passage)).toEqual(["Print orders was not theirs"]);
+  });
+
   it("does not show a place the owner said no to, nor its waiting tie again", () => {
     const { home, look, edges } = orderbase();
     write(home, (db) => {
