@@ -435,7 +435,10 @@ test("unified Explain box on job and tech bars, and years-from ink line behind j
 
   // Scroll Corrigan & Vale Print out of the top of the viewport while keeping Orderbase in view:
   // years-from line disappears, while Explain still names Corrigan & Vale Print.
+  // A new size closes the box, and the browser tells the page of it at its next drawing: that has to be over before the focus moves.
+  const resized = page.evaluate(() => new Promise<void>((done) => window.addEventListener("resize", () => requestAnimationFrame(() => done()), { once: true })));
   await page.setViewportSize({ width: 1440, height: 620 });
+  await resized;
   const corriganTop = await chart.locator("li.tl-row-group", { has: page.getByRole("heading", { level: 3, name: /Corrigan & Vale Print/ }) }).evaluate((el) => el.getBoundingClientRect().bottom + window.scrollY);
   await page.evaluate((y) => window.scrollTo(0, y + 60), corriganTop);
   await orderRow.locator(".skill").focus();
