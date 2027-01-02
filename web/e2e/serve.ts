@@ -26,7 +26,7 @@ import { markOpeningSeen } from "../../src/first-run.ts";
 import { createTwin, setMeta, twinDbPath } from "../../src/home.ts";
 import { checkPapers, holdPaper } from "../../src/paper-hold.ts";
 import { runAuto, setAuto, undoAuto } from "../../src/auto-accept.ts";
-import { addDocument, noteProgram, suggest } from "../../src/record.ts";
+import { addDocument, noteProgram, sayOfFact, suggest } from "../../src/record.ts";
 import { tieKey, TieSchema } from "../../src/ties.ts";
 import { sayYes } from "../../src/yes.ts";
 import { upgradeTwin } from "../../src/upgrade.ts";
@@ -38,7 +38,7 @@ import { DISPUTED, SUGGESTED } from "./waits.ts";
 
 // "first": a clean computer, the opening not seen yet. "none": no twin, the opening already seen.
 // "journey": a clean computer like "first", with a stand-in reader at an address of its own (journey.spec.ts).
-export const SCENARIOS = ["desktop", "demo", "mirror", "first", "none", "empty", "newer", "html", "models", "forty", "chat", "waiting", "waiting-mirror", "voice", "voice-none", "journey", "updated", "career", "career-full", "career-few", "career-empty-read", "career-disputed", "release-b", "release-d", "trays-empty", "trays-full", "job-cards", "job-cards-130", "auto-none", "auto-few", "auto-full", "auto-many", "auto-mirror", "auto-switch", "auto-notice", "reading"] as const;
+export const SCENARIOS = ["desktop", "demo", "mirror", "first", "none", "empty", "newer", "html", "models", "forty", "chat", "waiting", "waiting-mirror", "voice", "voice-none", "journey", "updated", "career", "career-full", "career-few", "career-empty-read", "career-disputed", "release-b", "release-d", "trays-empty", "trays-full", "job-cards", "job-cards-130", "auto-none", "auto-few", "auto-full", "auto-many", "auto-mirror", "auto-switch", "auto-notice", "auto-judge", "auto-judge-copy", "reading"] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 /** Made-up skills for the "forty" scenario: 44 of them, more than the map's 40. */
 export const FORTY = [
@@ -705,6 +705,31 @@ if (scenario === "auto-switch") {
   suggest(home, { source: `${h2.link}#line=1`, change: { do: "fact", kind: "role", name: "SecretHarbourNote", employer: "Secret Dock", from: "2022", to: "2024" }, passage: "Second private note repeating SecretHarbourNote at Secret Dock.", place: "line 1" });
   holdPaper(home, h1.id);
   holdPaper(home, h2.id);
+}
+
+// Judging (rt-86): seven lines of five kinds. The owner changed the year of Print orders after the pass.
+if (scenario === "auto-judge" || scenario === "auto-judge-copy") {
+  createTwin(twinDbPath(home), "own").close();
+  type Said = Parameters<typeof suggest>[1]["change"];
+  const lines: Array<[Said, string, string]> = [
+    [{ do: "fact", kind: "employer", name: "Bramblewick Cycles" }, "Workshop: Bramblewick Cycles.", "Bramblewick Cycles, Mill Lane."],
+    [{ do: "fact", kind: "employer", name: "Hollowbrook Millwork" }, "Then: Hollowbrook Millwork.", "Hollowbrook Millwork, the old saw mill."],
+    [{ do: "fact", kind: "role", name: "Frame builder", employer: "Bramblewick Cycles", from: "2018", to: "2021" }, "Frame builder at Bramblewick Cycles, 2018 to 2021.", "Built frames as Frame builder for Bramblewick Cycles (2018 to 2021)."],
+    [{ do: "fact", kind: "project", name: "Print orders", employer: "Hollowbrook Millwork", from: "2022", to: "2024" }, "Print orders for Hollowbrook Millwork, 2022 to 2024.", "Hollowbrook Millwork: Print orders cut the wait from four days to two (2022 to 2024)."],
+    [{ do: "fact", kind: "skill", name: "Brazing" }, "Brazing of lugs and forks.", "A steady hand at Brazing."],
+    [{ do: "tie", kind: "skill", name: "Brazing", to: { kind: "role", name: "Frame builder", employer: "Bramblewick Cycles" } } as Said, "Brazing as Frame builder at Bramblewick Cycles.", "As Frame builder at Bramblewick Cycles: Brazing every day."],
+    [{ do: "fact", kind: "certification", name: "Brazing level 2", issuer: "Guild of Small Forges" }, "Brazing level 2, Guild of Small Forges.", "Guild of Small Forges awards Brazing level 2."],
+  ];
+  for (const [file, which] of [["cv-2024.pdf", 1], ["letter-from-the-workshop-2025.txt", 2]] as const) {
+    const doc = addDocument(home, { name: file, text: [`Papers of Rowan Halstead, ${file}.`, ...lines.map((line) => line[which])].join("\n") });
+    lines.forEach((line, i) => suggest(home, { source: `${doc.link}#line=${i + 2}`, change: line[0], passage: line[which], place: `line ${i + 2}` }));
+  }
+  await runAuto(home, { level: "careful", open: true });
+  const jdb = new DatabaseSync(twinDbPath(home));
+  const orders = jdb.prepare("SELECT id FROM career_nodes WHERE name = 'Print orders'").get() as { id: number };
+  if (scenario === "auto-judge-copy") setMeta(jdb, "mode", "mirror");
+  jdb.close();
+  if (scenario === "auto-judge") sayOfFact(home, orders.id, { since: "2021" });
 }
 
 if (scenario === "auto-notice") {

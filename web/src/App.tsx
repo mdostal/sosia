@@ -181,7 +181,7 @@ function Screen({ route, onSessionEnded, onChanged, onGoneBack: wentBack }: { ro
   if (route.screen === "talk") return <Chat ask={route.ask} onSessionEnded={onSessionEnded} />;
   if (route.screen === "map") return <SkillMap onSessionEnded={onSessionEnded} />;
   if (route.screen === "add") return <Add open={route.open ?? null} focusReading={Boolean(route.read)} onSessionEnded={onSessionEnded} />;
-  if (route.screen === "waiting") return <Waiting card={route.card ?? null} tab={route.tab ?? null} onSessionEnded={onSessionEnded} />;
+  if (route.screen === "waiting") return <Waiting card={route.card ?? null} tab={route.tab ?? null} judge={route.judge ?? false} onSessionEnded={onSessionEnded} />;
   if (route.screen === "voice") return <HowYouSound onSessionEnded={onSessionEnded} />;
   if (route.screen === "timeline") return <Timeline at={route.at} onSessionEnded={onSessionEnded} />;
   if (route.screen === "settings") return <Settings section={route.section ?? null} onSessionEnded={onSessionEnded} onGoneBack={wentBack} />;

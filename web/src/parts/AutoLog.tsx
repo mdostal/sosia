@@ -1,12 +1,12 @@
 // The log of what Sosia took in automatically, grouped by pass and job, with undo and take-in-again (rt-28a, Brief D).
-// Always says "pass" / "passes", never "round". No ratings here (rt-86). No waiting-yes / mo-meet / mo-tick motion.
+// Always says "pass" / "passes", never "round". Judging opens from here (Judge.tsx, rt-86); what was said of a line shows on it and can be taken back. No waiting-yes / mo-meet / mo-tick motion.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { ApiError, get, send } from "../api.ts";
-import type { AutoAgain, AutoLog as AutoLogData, AutoLogJob, AutoLogLine, AutoLogPass, AutoUndo, LeftLine, LeftOut } from "../api/passes.ts";
-import { settingsAutomaticHref } from "../route.ts";
+import type { AutoAgain, AutoLog as AutoLogData, AutoLogJob, AutoLogLine, AutoLogPass, AutoRatedBack, AutoUndo, LeftLine, LeftOut } from "../api/passes.ts";
+import { settingsAutomaticHref, waitingJudgeHref } from "../route.ts";
 import { MarkKey, SureMark } from "./Marks.tsx";
-import { AUTO_LOG_WORDS } from "./states.ts";
+import { AUTO_KIND_WORDS, AUTO_LOG_WORDS } from "./states.ts";
 import { day } from "./Turns.tsx";
 
 const NARROW = "(max-width: 1099px)";
@@ -29,25 +29,7 @@ const KIND_FILTERS: Array<[string, string]> = [
   ["education", "Education"],
 ];
 
-const KIND_LABEL: Record<string, string> = {
-  role: "Role",
-  project: "Project",
-  skill: "Skill",
-  tie: "Tie",
-  client: "Client",
-  certification: "Certificate",
-  outcome: "Outcome",
-  employer: "Employer",
-  education: "Education",
-  domain: "Domain",
-  concept: "Concept",
-  methodology: "Methodology",
-  deployment: "Deployment",
-  coursework: "Coursework",
-  milestone: "Milestone",
-};
-
-const kindWord = (kind: string): string => KIND_LABEL[kind] ?? kind;
+const kindWord = (kind: string): string => AUTO_KIND_WORDS[kind] ?? kind;
 
 function useNarrow(): boolean {
   const query = () => (typeof matchMedia === "function" ? matchMedia(NARROW) : null);
@@ -81,6 +63,8 @@ function CrossIcon() {
 
 export interface AutoLogProps {
   initial?: AutoLogData | null;
+  /** Back from judging: the way to it gets the focus. */
+  judged?: boolean;
   mirror: boolean;
   onOpenSource: (link: string, button: HTMLElement) => void;
   onJumpForYou: () => void;
@@ -111,15 +95,15 @@ interface AgainReceipt {
 
 interface LineFailure {
   lineId: number;
-  action: "undo" | "again";
+  action: "undo" | "again" | "rating";
   message: string;
 }
 
-export function AutoLog({ initial, mirror, onOpenSource, onJumpForYou, onSessionEnded }: AutoLogProps) {
+export function AutoLog({ initial, judged, mirror, onOpenSource, onJumpForYou, onSessionEnded }: AutoLogProps) {
   const narrow = useNarrow();
   const rootRef = useRef<HTMLDivElement>(null);
   const stopRef = useRef(false);
-  const pendingFocus = useRef<string | null>(null);
+  const pendingFocus = useRef<string | null>(judged ? "[data-judge]" : null);
 
   const [data, setData] = useState<AutoLogData | null>(initial ?? null);
   const [loading, setLoading] = useState<boolean>(initial === undefined || initial === null);
@@ -401,6 +385,14 @@ export function AutoLog({ initial, mirror, onOpenSource, onJumpForYou, onSession
     setStatusBanner(null);
     setKeptReceipt(null);
     try {
+      // A line judged wrong was also said no to. Taking it in again takes that judgement back.
+      if (line.rating === "wrong") {
+        await send<AutoRatedBack>("POST", "/api/auto/rate/back", { id: line.id });
+        setAgainReceipt(null);
+        announce(`Taken in again: ${line.name ?? AUTO_LOG_WORDS.heldLine}.`);
+        scheduleFocus(`[data-undo-line="${line.id}"]`);
+        return await reloadCurrent(line.jobKey);
+      }
       const payload = line.press && SINGLE_PRESS.test(line.press) ? { press: line.press } : { line: line.id };
       const res = await send<AutoAgain>("POST", "/api/auto/again", payload);
       if (res.leftOut.length > 0) {
@@ -417,6 +409,27 @@ export function AutoLog({ initial, mirror, onOpenSource, onJumpForYou, onSession
     } catch (error) {
       const message = handleApiError(error, AUTO_LOG_WORDS.againFailedTitle);
       setLineFailure({ lineId: line.id, action: "again", message });
+      scheduleFocus(`[data-retry-line="${line.id}"]`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** Takes back what the owner said of a line in use. A yes that it gave goes with it. */
+  const takeRatingBack = async (line: AutoLogLine) => {
+    setBusy(true);
+    setLineFailure(null);
+    setBulkError(null);
+    setStatusBanner(null);
+    try {
+      await send<AutoRatedBack>("POST", "/api/auto/rate/back", { id: line.id });
+      setKeptReceipt(null);
+      setKeptLineIds((prev) => new Set([...prev].filter((id) => id !== line.id)));
+      announce(`Taken back: ${line.name ?? AUTO_LOG_WORDS.heldLine} has no rating now.`);
+      scheduleFocus(`[data-undo-line="${line.id}"]`);
+      await reloadCurrent(line.jobKey);
+    } catch (error) {
+      setLineFailure({ lineId: line.id, action: "rating", message: handleApiError(error, AUTO_LOG_WORDS.ratingFailedTitle) });
       scheduleFocus(`[data-retry-line="${line.id}"]`);
     } finally {
       setBusy(false);
@@ -666,8 +679,18 @@ export function AutoLog({ initial, mirror, onOpenSource, onJumpForYou, onSession
             {line.oneSourceNow && !isUndone && <span className="auto-line-one">{AUTO_LOG_WORDS.oneSourceNow}</span>}
             {isKept && <span className="auto-line-kept">{AUTO_LOG_WORDS.keptByYou}</span>}
             {isUndone && <span className="auto-line-undone-note">{AUTO_LOG_WORDS.undone}</span>}
+            {line.rating && (
+              <p className="auto-line-rated">
+                {line.rating === "right" ? AUTO_LOG_WORDS.ratedRight : line.rating === "wrong" ? AUTO_LOG_WORDS.ratedWrong : AUTO_LOG_WORDS.ratedNotSure}
+                {!mirror && !isUndone && (
+                  <button type="button" className="lk" disabled={busy} data-rating-back={line.id} aria-label={`${AUTO_LOG_WORDS.takeBackRating}: ${line.name}`} onClick={() => void takeRatingBack(line)}>
+                    {AUTO_LOG_WORDS.takeBackRating}
+                  </button>
+                )}
+              </p>
+            )}
             <div className="auto-line-meta">
-              {isKept ? <SureMark state="yes" /> : isUndone ? null : <SureMark state="auto" />}
+              {isKept || line.rating === "right" ? <SureMark state="yes" /> : isUndone ? null : <SureMark state="auto" />}
               <button
                 type="button"
                 className="auto-line-srcbtn"
@@ -686,7 +709,7 @@ export function AutoLog({ initial, mirror, onOpenSource, onJumpForYou, onSession
               </button>
             </div>
           </div>
-          {!mirror && !isKept && (
+          {!mirror && !isKept && !(line.rating === "right" && !isUndone) && (
             <div className="auto-line-act">
               {isUndone ? (
                 <button
@@ -719,12 +742,12 @@ export function AutoLog({ initial, mirror, onOpenSource, onJumpForYou, onSession
             <div className="ae-title">
               <CrossIcon /> <span>{failedHere.message}</span>
             </div>
-            <p>{failedHere.action === "undo" ? AUTO_LOG_WORDS.undoFailedBody : AUTO_LOG_WORDS.againFailedBody}</p>
+            <p>{failedHere.action === "rating" ? AUTO_LOG_WORDS.ratingFailedBody : failedHere.action === "undo" ? AUTO_LOG_WORDS.undoFailedBody : AUTO_LOG_WORDS.againFailedBody}</p>
             <button
               type="button"
               className="btn mo-press"
               data-retry-line={line.id}
-              onClick={() => void (failedHere.action === "undo" ? undoLine(line) : againLine(line))}
+              onClick={() => void (failedHere.action === "rating" ? takeRatingBack(line) : failedHere.action === "undo" ? undoLine(line) : againLine(line))}
             >
               {AUTO_LOG_WORDS.tryAgain}
             </button>
@@ -1024,37 +1047,42 @@ export function AutoLog({ initial, mirror, onOpenSource, onJumpForYou, onSession
           <p className="soft">{AUTO_LOG_WORDS.lead}</p>
           <MarkKey states={["auto"]} />
         </div>
-        {!mirror && (
-          <div className="auto-top-acts">
-            <a className="lk" href={settingsAutomaticHref()}>
-              {AUTO_LOG_WORDS.settingsLink}
-            </a>
-            {allUndone ? (
-              <button
-                type="button"
-                className="btn mo-press"
-                disabled={busy}
-                data-take-again-all
-                onClick={() => void runTakeAgainScope(allPress ? { press: allPress } : { all: true }, "[data-undo-all]")}
-              >
-                {AUTO_LOG_WORDS.takeAllAgain}
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="btn mo-press"
-                disabled={busy}
-                data-undo-all
-                onClick={() => {
-                  setUndoAllAsked(true);
-                  scheduleFocus("[data-cancel-undo-all]");
-                }}
-              >
-                {AUTO_LOG_WORDS.undoAll}
-              </button>
-            )}
-          </div>
-        )}
+        <div className="auto-top-acts">
+          <a className="btn mo-press" data-judge href={waitingJudgeHref()}>
+            {AUTO_LOG_WORDS.judge}
+          </a>
+          {!mirror && (
+            <>
+              <a className="lk" href={settingsAutomaticHref()}>
+                {AUTO_LOG_WORDS.settingsLink}
+              </a>
+              {allUndone ? (
+                <button
+                  type="button"
+                  className="btn mo-press"
+                  disabled={busy}
+                  data-take-again-all
+                  onClick={() => void runTakeAgainScope(allPress ? { press: allPress } : { all: true }, "[data-undo-all]")}
+                >
+                  {AUTO_LOG_WORDS.takeAllAgain}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn mo-press"
+                  disabled={busy}
+                  data-undo-all
+                  onClick={() => {
+                    setUndoAllAsked(true);
+                    scheduleFocus("[data-cancel-undo-all]");
+                  }}
+                >
+                  {AUTO_LOG_WORDS.undoAll}
+                </button>
+              )}
+            </>
+          )}
+        </div>
       </div>
 
       {!log.enabled && log.offSince && (

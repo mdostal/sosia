@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { listAdded } from "../added.ts";
 import { goOn } from "../app/chats.ts";
 import { readingView } from "../app/routes/reading.ts";
-import { autoLog, keptLines, leftOutLines, lookAuto } from "../auto-accept.ts";
+import { autoLog, judgeHand, keptLines, leftOutLines, lookAuto, readLessons } from "../auto-accept.ts";
 import { makeBackup } from "../backup.ts";
 import { careerCards } from "../career-cards.ts";
 import { conflictsOf } from "../card-questions.ts";
@@ -116,6 +116,8 @@ export const PLACES: Array<[string, (db: DatabaseSync) => string]> = [
     return kept.some((line) => line.name === "Stoneware kiln") ? MARKER : kept;
   }),
   place("leftOut", (db) => leftOutLines(db)),
+  place("judgeHand", (db) => judgeHand(db, { fewest: 1 })),
+  place("readLessons", (db) => readLessons(db)),
   place("listEvidence", (db) => listEvidence(db, { limit: 200 })),
   place("edge evidence", (db) => [
     ...all(db, "fact").flatMap((link) => {
@@ -164,7 +166,7 @@ export const PLACES: Array<[string, (db: DatabaseSync) => string]> = [
 ];
 
 /** Places that give names, links and numbers and no words of a source, today. They are walked, so a field added later is seen. */
-const NO_WORDS = ["listFacts", "themes", "spans", "waitingSpans", "othersView", "othersHardlyShown", "the skill list for others"];
+const NO_WORDS = ["readLessons", "listFacts", "themes", "spans", "waitingSpans", "othersView", "othersHardlyShown", "the skill list for others"];
 
 /** The places that give the word out now. */
 const showing = (home: string, places = PLACES): string[] => read(home, (db) => places.filter(([, says]) => says(db).toLowerCase().includes(MARKER)).map(([name]) => name));

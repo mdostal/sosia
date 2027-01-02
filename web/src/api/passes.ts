@@ -98,6 +98,47 @@ export interface AutoLogSource {
   passage: string;
 }
 
+export type AutoRating = "right" | "wrong" | "not_sure";
+export type AutoReason = "wrong_date" | "wrong_employer" | "not_me" | "doubled" | "says_too_much" | "other";
+
+/** One line of a hand (rt-86): what was taken in, for which job, and its papers. Never a held or a disputed one. */
+export interface JudgeLine {
+  id: number;
+  pass: number;
+  level: AutoLevel;
+  kind: string;
+  name: string;
+  employer: string | null;
+  when: string | null;
+  link: string;
+  /** False when the fact was on file before and the pass only added papers: "wrong" takes those out, and the fact stays. */
+  made: boolean;
+  /** The two ends of a tie. */
+  ends: { from: string; to: string; fromKind: string; toKind: string; relation: string } | null;
+  sourcesList: AutoLogSource[];
+}
+
+export interface JudgeHand {
+  /** Up to 20, or empty when fewer than five are open. */
+  lines: JudgeLine[];
+  rated: number;
+  right: number;
+  /** How many could be judged now. */
+  open: number;
+}
+
+/** POST /api/auto/rate. `kept`: why a wrong line stays. `stays`: it was on file before, so only what was added is out. */
+export interface AutoRated {
+  rating: AutoRating;
+  kept?: string;
+  stays?: true;
+}
+
+/** POST /api/auto/rate/back. `left`: how many lines that rested on it did not come back. */
+export interface AutoRatedBack {
+  left: number;
+}
+
 export interface AutoLogJob {
   /** Stable key for selecting this job within its pass. */
   key: string;
@@ -146,6 +187,8 @@ export interface AutoLogLine {
   jobKey: string;
   /** Unheld sources for this line, opening in SourcePanel (always empty when held). */
   sourcesList: AutoLogSource[];
+  /** What the owner said of it, or null (always null when held). */
+  rating: AutoRating | null;
 }
 
 export interface AutoLog extends AutoSettings {

@@ -132,14 +132,14 @@ describe("automatic acceptance routes when passes are open (PASSES_OPEN = true)"
     expect(fs.readFileSync(twinDbPath(app.home)).equals(before)).toBe(true);
   });
 
-  it("rejects round on undo and returns 404 for rate", async () => {
+  it("rejects round on undo, and a rating without its line", async () => {
     const app = await started();
     expect((await app.here("POST", "/api/auto/undo", { key: app.key, body: { round: 1 } })).status).toBe(400);
-    expect((await app.here("POST", "/api/auto/rate", { key: app.key, body: { line: 1 } })).status).toBe(404);
+    expect((await app.here("POST", "/api/auto/rate", { key: app.key, body: { line: 1 } })).status).toBe(400);
   });
 });
 
-describe("all seven automatic acceptance routes: the five route cases", () => {
+describe("all ten automatic acceptance routes: the five route cases", () => {
   const ALL_ROUTES = [
     ["GET", "/api/auto", undefined],
     ["POST", "/api/auto/look", {}],
@@ -147,6 +147,9 @@ describe("all seven automatic acceptance routes: the five route cases", () => {
     ["POST", "/api/auto/run", {}],
     ["POST", "/api/auto/undo", { all: true }],
     ["POST", "/api/auto/again", { pass: 1 }],
+    ["GET", "/api/auto/judge", undefined],
+    ["POST", "/api/auto/rate", { id: 1, rating: "not_sure" }],
+    ["POST", "/api/auto/rate/back", { id: 1 }],
     ["POST", "/api/auto/notice", { pass: 1 }],
   ] as const;
 
@@ -206,6 +209,43 @@ describe("all seven automatic acceptance routes: the five route cases", () => {
     const noticeExtra = await app.here("POST", "/api/auto/notice", { key: app.key, body: { pass: 1, extra: true } });
     expect(noticeExtra.status).toBe(400);
     expect(noticeExtra.json.error.code).toBe("bad_request");
+  });
+});
+
+describe("judging over the routes (rt-86)", () => {
+  it("deals no hand under five lines, rates, says why a line stays, and takes it back", async () => {
+    const app = await started();
+    await app.here("POST", "/api/auto/run", { key: app.key, body: {} });
+    expect((await app.here("GET", "/api/auto/judge", { key: app.key })).json).toEqual({ lines: [], rated: 0, right: 0, open: 1 });
+    const rate = (body: unknown) => app.here("POST", "/api/auto/rate", { key: app.key, body });
+    const log = async () => (await app.here("GET", "/api/auto", { key: app.key })).json.lines[0];
+    expect((await rate({ id: 1, rating: "wrong", reason: "doubled" })).json).toEqual({ rating: "wrong" });
+    expect(await log()).toMatchObject({ state: "undone", rating: "wrong", name: "Ferries Lead" });
+    expect((await app.here("POST", "/api/auto/rate/back", { key: app.key, body: { id: 1 } })).json).toEqual({ left: 0 });
+    expect(await log()).toMatchObject({ state: "active", rating: null });
+    sayYesToFact(app.home, Number((await log()).link.split("/")[1]));
+    expect((await rate({ id: 1, rating: "wrong" })).json).toEqual({ rating: "wrong", kept: "confirmed by the owner" });
+    expect((await rate({ id: 1, rating: "right" })).json).toEqual({ rating: "right" });
+  });
+  it("refuses what it does not know, and says that nothing was changed", async () => {
+    const app = await started();
+    await app.here("POST", "/api/auto/run", { key: app.key, body: {} });
+    for (const body of [{ id: 1 }, { id: 0, rating: "right" }, { id: 1, rating: "good" }, { id: 1, rating: "right", reason: "other" }, { id: 1, rating: "wrong", reason: "a word" }, { id: 1, rating: "right", extra: 1 }]) {
+      expect((await app.here("POST", "/api/auto/rate", { key: app.key, body })).status, JSON.stringify(body)).toBe(400);
+    }
+    expect((await app.here("POST", "/api/auto/rate", { key: app.key, body: { id: 77, rating: "right" } })).status).toBe(404);
+    expect((await app.here("POST", "/api/auto/rate/back", { key: app.key, body: { id: 77 } })).status).toBe(404);
+    await app.here("POST", "/api/auto/undo", { key: app.key, body: { line: 1 } });
+    const gone = await app.here("POST", "/api/auto/rate", { key: app.key, body: { id: 1, rating: "right" } });
+    expect([gone.status, gone.json.error.message]).toEqual([409, "It is no longer in use. Nothing was changed."]);
+  });
+  it("answers 409 no_twin before there is a twin", async () => {
+    const app = await started();
+    fs.rmSync(app.home, { recursive: true, force: true });
+    for (const [method, route, body] of [["GET", "/api/auto/judge", undefined], ["POST", "/api/auto/rate", { id: 1, rating: "right" }], ["POST", "/api/auto/rate/back", { id: 1 }]] as const) {
+      const res = await app.here(method, route, { key: app.key, ...(body ? { body } : {}) });
+      expect([res.status, res.json.error.code], route).toEqual([409, "no_twin"]);
+    }
   });
 });
 

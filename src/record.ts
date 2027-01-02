@@ -1922,6 +1922,71 @@ function sayNoIn(db: DatabaseSync, nodeId: number, now: string): void {
 }
 
 /**
+ * What a rating "right" changed (rt-86): the yes it gave, and how the fact or tie stood before. Ids, times and
+ * states only. It is kept with the automatic suggestions of the line, so a take-back removes this yes and no other.
+ */
+export interface RatedYes {
+  target: string;
+  /** A yes of the owner from this count on, and a join after this one, rest on it. */
+  seq: number;
+  join: number;
+  state: string;
+  at: string;
+  said: string;
+  /** The row that says the owner said it. */
+  evidence: number;
+}
+
+/** The owner's yes to what a pass took in, said by a rating, inside a write that is running. Null when it has their yes already. */
+export function sayYesByRatingIn(db: DatabaseSync, target: string, lead: Pick<SuggestionRow, "id" | "what">, now: string): RatedYes | null {
+  const [of, raw] = target.split(":") as [string, string], id = Number(raw);
+  const was = db.prepare(`SELECT confirmation_state AS state, updated_at AS at, invalidated_at AS gone FROM ${of === "edge" ? "career_edges" : "career_nodes"} WHERE id = ?`).get(id) as { state: string; at: string; gone: string | null } | undefined;
+  if (!was) throw new DecisionError("decided", "It is no longer in use");
+  if (was.gone) throw new DecisionError("decided", "You said no to it since");
+  if (was.state === "owner_confirmed") return null;
+  const seq = nextSeq(db), join = Number(hasJoins(db) ? (db.prepare("SELECT COALESCE(MAX(id), 0) AS id FROM joins").get() as { id: number }).id : 0);
+  if (of === "edge") {
+    db.prepare("UPDATE career_edges SET confirmation_state = 'owner_confirmed', updated_at = ? WHERE id = ?").run(now, id);
+    const evidence = addCareerEvidence({ edgeId: id }, { sourceKind: "owner", source: `sosia:suggestion/${lead.id}`, passage: `The owner said it on ${now.slice(0, 10)}: ${said(KeptChangeSchema.parse(JSON.parse(lead.what)), null)}.`, stance: "affirms" }, { db, now });
+    reindexEdgeEvidence(db, id, [evidence.id]);
+  } else sayYesIn(db, id, now);
+  const { evidence } = db.prepare("SELECT max(id) AS evidence FROM career_evidence WHERE target = ? AND source_kind = 'owner'").get(target) as { evidence: number };
+  return { target, seq, join, state: was.state, at: was.at, said: now, evidence: Number(evidence) };
+}
+
+const hasJoins = (db: DatabaseSync): boolean => Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'joins'").get());
+
+/**
+ * Takes back the yes a rating gave, inside a write that is running: the fact or tie is as it was before it. A yes
+ * that is no longer that one is left alone, and one that something later rests on is refused with what to do first.
+ */
+export function takeBackRatedYesIn(db: DatabaseSync, rated: RatedYes): void {
+  const [of, raw] = rated.target.split(":") as [string, string], id = Number(raw), edge = of === "edge";
+  const table = edge ? "career_edges" : "career_nodes";
+  const now = db.prepare(`SELECT confirmation_state AS state, updated_at AS at FROM ${table} WHERE id = ?`).get(id) as { state: string; at: string } | undefined;
+  const own = db.prepare("SELECT 1 FROM career_evidence WHERE id = ? AND target = ? AND source_kind = 'owner'").get(rated.evidence, rated.target);
+  if (!now || now.state !== "owner_confirmed" || !own) return;
+  const joins = readActiveJoins(db).filter((join) => join.id > rated.join);
+  const ends = edge ? (db.prepare("SELECT from_id AS fromId, to_id AS toId FROM career_edges WHERE id = ?").get(id) as { fromId: number; toId: number }) : null;
+  if (ends ? joinTouchingEdge(joins, id, 0, ends) !== null : joins.some((join) => join.keepId === id || join.dropId === id)) {
+    throw new DecisionError("decided", "It was joined with another fact since. Undo that join first");
+  }
+  if (db.prepare(`SELECT 1 FROM suggestions WHERE state = 'yes' AND accepted_by = 'owner' AND json_extract(undo, '${edge ? "$.edge.id" : "$.nodeId"}') = ? AND json_extract(undo, '$.seq') >= ? LIMIT 1`).get(id, rated.seq)) {
+    throw new DecisionError("decided", "You said yes to it again since. Take that yes back first");
+  }
+  if (!edge) {
+    if ((db.prepare("SELECT said_at FROM owner_yes WHERE node_id = ?").get(id) as { said_at: string } | undefined)?.said_at !== rated.said) return;
+    db.prepare("DELETE FROM owner_yes WHERE node_id = ?").run(id);
+  }
+  db.prepare(`UPDATE ${table} SET confirmation_state = ?, updated_at = ? WHERE id = ?`).run(rated.state, now.at === rated.said ? rated.at : now.at, id);
+  db.prepare("DELETE FROM career_evidence WHERE id = ?").run(rated.evidence);
+  db.prepare("DELETE FROM held_evidence WHERE evidence_id = ?").run(rated.evidence);
+  db.prepare("DELETE FROM piece_origin WHERE piece = ?").run(`sosia:evidence/${rated.evidence}`);
+  db.prepare("DELETE FROM find_index WHERE link = ?").run(`sosia:evidence/${rated.evidence}`);
+  if (!edge) reindex(db, id, (db.prepare("SELECT id FROM career_evidence WHERE target = ?").all(rated.target) as Array<{ id: number }>).map((item) => item.id));
+}
+
+/**
  * The owner's no to a tie on file. The edge is withdrawn, not removed:
  * neither end is touched, its evidence leaves the index, it hides from every
  * reader, and re-suggesting the same pair from another paper is seen.
@@ -2957,6 +3022,11 @@ export function workedOnSince(
   if (!took.made) return null;
   const { fact } = took, target = `node:${fact}`, attributes = JSON.parse(node.attributes) as Record<string, unknown>;
   if (LIFE_KEYS.some((key) => key in attributes)) return "edited by the owner";
+  // An answer on a card (a date, a spelling) changed the fact without a yes. "I do not know" changed nothing.
+  if (
+    db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'question_answers'").get() &&
+    db.prepare("SELECT 1 FROM question_answers WHERE state = 'answered' AND answer <> 'unknown' AND (about = ? OR json_extract(undo, '$.factId') = ?) LIMIT 1").get(target, fact)
+  ) return "edited by the owner";
   if (db.prepare("SELECT 1 FROM career_facets WHERE node_id = ? LIMIT 1").get(fact)) return "edited by the owner";
   if (db.prepare("SELECT 1 FROM career_skill_versions WHERE skill_id = ? LIMIT 1").get(fact)) return "something was added to it since";
 

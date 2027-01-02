@@ -258,11 +258,18 @@ export const holdSaid = (name: string, hold: Hold, now: "held" | "free" | "faile
         : "";
 
 // ---- Taken in automatically: the log and undo in Waiting (rt-28a, .pHive/design/career-automatic/brief.md).
-// Always says "pass" / "passes", never "round". No ratings here (rt-86).
+// Always says "pass" / "passes", never "round". Judging has its own words below (rt-86).
 
 export const AUTO_LOG_WORDS = {
-  lead: "A quiet record of what Sosia took in because your sources agree. Nothing here asks for your yes, and nothing here counts as your yes.",
+  lead: "A quiet record of what Sosia took in because your sources agree. Nothing here asks for your yes. Only a line you judge right counts as your yes.",
   settingsLink: "Settings",
+  judge: "Judge what was taken in",
+  ratedRight: "You judged it right. It counts as your yes.",
+  ratedWrong: "You judged it wrong.",
+  ratedNotSure: "You were not sure.",
+  takeBackRating: "Take that back",
+  ratingFailedTitle: "Could not take that back.",
+  ratingFailedBody: "Nothing was changed.",
   settingsFullLink: "Automatic acceptance in Settings",
   emptyHeading: "Nothing taken in yet",
   emptyBody: "Nothing taken in yet. It starts after your papers are read.",
@@ -322,6 +329,131 @@ export const AUTO_LOG_WORDS = {
     `${count.toLocaleString("en")} ${count === 1 ? "line" : "lines"} · ${minSources >= 2 ? `at least ${minSources} sources each` : "at least 1 source each"}`,
   jobClosedLabel: (name: string, count: number, minSources: number): string =>
     `${name}, ${count.toLocaleString("en")} ${count === 1 ? "line" : "lines"}, ${minSources >= 2 ? `at least ${minSources} sources each` : "at least 1 source each"}`,
+};
+
+/** The kinds a pass can take in, as the owner reads them. */
+export const AUTO_KIND_WORDS: Record<string, string> = {
+  role: "Role",
+  project: "Project",
+  skill: "Skill",
+  tie: "Tie",
+  client: "Client",
+  certification: "Certificate",
+  outcome: "Outcome",
+  employer: "Employer",
+  education: "Education",
+  domain: "Domain",
+  concept: "Concept",
+  methodology: "Methodology",
+  deployment: "Deployment",
+  coursework: "Coursework",
+  milestone: "Milestone",
+};
+
+// ---- Judging what was taken in (rt-86, .pHive/design/career-forms/). The pass is judged, never the owner.
+
+const some = (count: number, one: string, many: string): string => `${count.toLocaleString("en")} ${count === 1 ? one : many}`;
+
+/** Why a wrong line stays (workedOnSince in src/record.ts), as the end of a sentence. */
+const KEPT_WHY: Record<string, string> = {
+  "edited by the owner": "because you changed it since",
+  "confirmed by the owner": "because your yes rests on it",
+  "you said no to it since": "because you said no to it already",
+  "joined with another fact; undo the join first": "because it was joined with another fact. Undo that join first to take it out",
+};
+
+export const JUDGE_REASONS = [
+  ["wrong_date", "Wrong date"],
+  ["wrong_employer", "Wrong employer"],
+  ["not_me", "Not me"],
+  ["doubled", "Doubled"],
+  ["says_too_much", "Says too much"],
+  ["other", "Other"],
+] as const;
+
+export const JUDGE_WORDS = {
+  heading: "Judge what was taken in",
+  back: "Back to Taken in automatically",
+  opening: "Dealing a hand…",
+  position: (at: number, of: number): string => `${at} of ${of}`,
+  takenIn: (level: string, pass: number): string => `taken in at ${level} in pass ${pass}`,
+  sources: (count: number): string => `Sources (${count})`,
+  openPaper: "Open the paper",
+  noteMade: "Right counts as your yes from now on. Wrong takes it out, unless you said yes to it or changed it since.",
+  noteAdded: "It was on file before; the pass added to it. Right counts as your yes to it from now on. Wrong takes out only what was added.",
+  noteCopy: "You can read each line and its sources here. Later shows the next one.",
+  answers: "Judge this line",
+  right: "Right",
+  wrong: "Wrong",
+  notSure: "Not sure",
+  later: "Later",
+  said: {
+    right: "Right. It counts as your yes from now on.",
+    not_sure: "Marked not sure. Nothing else changed.",
+    later: "Put aside for later. It stays unrated and comes back in the next hand.",
+  },
+  undo: "Undo",
+  undone: (left: number): string =>
+    left
+      ? `Undone. The line is back with no rating, but ${some(left, "line that rested on it is", "lines that rested on it are")} still out.`
+      : "Undone. The line is back as before with no rating.",
+  undoneLater: "Undone. The card is back.",
+  keysLead: "Keys when the card has focus:",
+  keys: ["→ Right", "← Wrong", "↑ Not sure", "↓ Later", "Ctrl Z Undo"],
+  takenOut: "Taken out.",
+  lineOut: (claim: string): string => `“${claim}” is out, and will not come back in the next pass.`,
+  addedOut: (claim: string): string => `What the pass added to “${claim}” is out. The line was on file before, so it stays.`,
+  keptChanged: "Kept as you changed it.",
+  keptOther: "Kept.",
+  keptWhy: (claim: string, why: string): string => `“${claim}” stays, ${KEPT_WHY[why] ?? "because something was added to it since"}. Your “wrong” is noted.`,
+  next: "Next card",
+  close: "Close",
+  sayWhy: "Say why, if you want. Reasons keep no names or employers.",
+  reasonsLabel: "Why it was wrong (optional)",
+  reasonSaved: "Reason saved.",
+  reasonGone: "Reason taken away.",
+  reasonNotSaved: "Could not save the reason. Your “wrong” stays as it was.",
+  tally: (right: number, of: number): string => `${right} of ${of} right`,
+  tallyNone: "Nothing judged this time",
+  tallyLead: (of: number): string => `That is how well automatic acceptance did on ${of === 1 ? "this line" : `these ${of} lines`}, not a score of you.`,
+  nRight: (count: number): string => `${count} right`,
+  nRightMeans: (count: number): string => (count === 1 ? "it now counts as your yes." : "each now counts as your yes."),
+  nWrong: (count: number): string => `${count} wrong`,
+  nWrongMeans: "taken out, and will not come back in the next pass.",
+  nKeptMeans: "kept, because of what you did since.",
+  nNotSure: (count: number): string => `${count} not sure`,
+  nNotSureMeans: "not counted. Nothing changed.",
+  nLater: (count: number): string => `${count} for later`,
+  nLaterMeans: "not counted. Back in the next hand.",
+  levelSame: (level: string): string => `The level stays at ${level}.`,
+  levelYours: "Sosia never changes it by itself.",
+  tryCareful: "At careful, two sources must agree. You can choose it in Settings; Sosia never changes the level by itself.",
+  done: "Done",
+  changeLevel: "Change level in Settings",
+  fewHeading: "Too few to judge yet",
+  fewLead: (open: number): string => `Only ${some(open, "line", "lines")} can be judged now. A hand opens once there are at least 5.`,
+  fewMore: "You can still look at each line in the list.",
+  allHeading: "Nothing left to judge now",
+  allLead: (rated: number, right: number): string => `So far you judged ${some(rated, "line", "lines")}, and ${right.toLocaleString("en")} ${right === 1 ? "was" : "were"} right.`,
+  nothingHeading: "Nothing to judge now",
+  nothingLead: "No line that was taken in is open to judge.",
+  noneHeading: "Nothing taken in automatically yet",
+  noneLead: "When automatic acceptance takes lines in, a hand of up to 20 opens here, so you can check how well it did.",
+  openSettings: "Automatic acceptance in Settings",
+  hand: "This hand",
+  handSoFar: (right: number, wrong: number, notSure: number, later: number): string =>
+    [`${right} right`, `${wrong} wrong`, ...(notSure ? [`${notSure} not sure`] : []), ...(later ? [`${later} for later`] : [])].join(" · "),
+  recent: "Recently judged",
+  wrongKept: "Wrong (kept)",
+  whatIsKept: "What is kept",
+  kept: "Of each rating: the kind of line, how many sources, the level, what you said and why. Never a name, an employer or a word of a paper. It never trains your voice.",
+  notSaved: "Not saved.",
+  notSavedBody: "Could not save that rating. Nothing changed on your twin.",
+  notUndone: "Not undone.",
+  notUndoneBody: "Could not take that back. Nothing changed on your twin.",
+  nothingChanged: "Nothing was changed.",
+  loadFailed: "Sosia could not deal a hand just now.",
+  tryAgain: "Try again",
 };
 
 // ---- Automatic acceptance switch in Settings (#automatic) and first-time Home notice (rt-28b, Brief D).
