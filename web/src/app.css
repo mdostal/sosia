@@ -6601,6 +6601,8 @@ html:has(.yu-axis) {
 }
 
 .jc-which {
+  display: grid;
+  gap: var(--space-1);
   margin: 0;
   padding: 0;
   border: 0;
