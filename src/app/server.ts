@@ -106,6 +106,7 @@ import { addressFor, pickName, register, registryDir, tailnetView, unregister, t
 import { cardQuestionsRoute } from "./routes/card-questions.ts";
 import { hardlyShownRoute } from "./routes/hardly-shown.ts";
 import { openedRoute } from "./routes/opened.ts";
+import { pagesRoute } from "./routes/pages.ts";
 import { papersRoute } from "./routes/papers.ts";
 import { passesRoute } from "./routes/passes.ts";
 import { readingRoute } from "./routes/reading.ts";
@@ -2199,6 +2200,7 @@ async function handle(
   if (pathname === "/api/notes/list" || pathname === "/api/notes/read") return notesRoute(req, res, opts, pathname);
   if (pathname === "/api/speech/setup") return speechSetupRoute(req, res, opts);
   if (pathname === "/api/hardly-shown" || pathname.startsWith("/api/hardly-shown/")) return hardlyShownRoute(req, res, opts, pathname);
+  if (pathname === "/api/pages/list" || pathname === "/api/pages/take") return pagesRoute(req, res, opts, pathname);
   if (pathname === "/api/papers" || pathname.startsWith("/api/papers/")) return papersRoute(req, res, opts, pathname, searchParams, Boolean(remote));
   if (pathname === "/api/reading" || pathname.startsWith("/api/reading/")) return readingRoute(req, res, { home: opts.home, clientFor: (setting) => clientFor(opts, setting) }, pathname);
   if (pathname === "/api/auto" || pathname.startsWith("/api/auto/")) return passesRoute(req, res, opts, pathname, searchParams);

@@ -2,6 +2,8 @@
 import { Parser } from "htmlparser2";
 import { SaxesParser } from "saxes";
 
+import { feedHtml, runSteps, type Steps } from "./steps.ts";
+
 export const MAX_TEXT = 8 * 1024 * 1024;
 const MAX_DEPTH = 64;
 function bad(): never { throw new Error("Damaged or unsupported document"); }
@@ -70,7 +72,7 @@ export function odtText(xml: Buffer, headersOnly = false): string {
 }
 
 /** Honor a saved page's declared encoding; undeclared older pages may use Windows-1252. */
-function htmlDecode(bytes: Uint8Array): string {
+export function* htmlDecodeSteps(bytes: Uint8Array): Steps<string> {
   const decode = (encoding: string) => new TextDecoder(encoding, { fatal: true }).decode(bytes);
   if (bytes[0] === 0xff && bytes[1] === 0xfe) return decode("utf-16le");
   if (bytes[0] === 0xfe && bytes[1] === 0xff) return decode("utf-16be");
@@ -97,7 +99,7 @@ function htmlDecode(bytes: Uint8Array): string {
     },
     onclosetag() { depth--; },
   });
-  parser.end(Buffer.from(bytes).toString("latin1"));
+  yield* feedHtml(parser, Buffer.from(bytes).toString("latin1"), () => charset !== undefined && charset !== "");
   if (charset) {
     const decoder = new TextDecoder(charset, { fatal: true });
     // HTML declarations cannot select UTF-16 without its byte-order mark.
@@ -130,6 +132,11 @@ function stripCssComments(value: string): string {
 
 /** HTML is parsed as data. Resource attributes and executable content are ignored. */
 export function htmlText(bytes: Uint8Array): string {
+  return runSteps(htmlTextSteps(bytes));
+}
+
+/** The same, with stops: for pages from the internet. */
+export function* htmlTextSteps(bytes: Uint8Array): Steps<string> {
   const out = collector();
   const hidden = new Set(["head", "title", "textarea", "datalist", "script", "style", "template", "iframe", "object", "noscript", "svg", "canvas"]);
   const block = new Set(["p", "div", "section", "article", "header", "footer", "li", "ul", "ol", "h1", "h2", "h3", "h4", "h5", "h6", "tr", "td", "th", "table", "blockquote", "pre", "dl", "dt", "dd", "main", "aside", "nav", "details", "summary", "figure", "figcaption", "caption", "address", "hr"]);
@@ -157,7 +164,7 @@ export function htmlText(bytes: Uint8Array): string {
       const parent = stack.pop(); skip = parent?.skip ?? false; pre = parent?.pre ?? false;
     },
   }, { decodeEntities: true });
-  parser.end(htmlDecode(bytes));
+  yield* feedHtml(parser, yield* htmlDecodeSteps(bytes));
   return trimNewlines(out.text());
 }
 
