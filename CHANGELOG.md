@@ -5,7 +5,7 @@
 - **Breaking:** Sosia no longer starts a Tailscale device of its own, nor a `tailscale serve` entry on this computer. Its name on your tailnet now comes from Vulcan: turn on **Settings → On my other devices**, then run `vulcan local-names tailnet on sosia`. Each device still needs pairing. The old node passed other ports of this computer on to whoever could reach it on the tailnet.
 - If you used the old setup, Settings says how to move over: remove the offline `sosia` device in the Tailscale admin console (Machines), or run the `tailscale serve ... off` command it shows, then remove the leftovers with one button. See [moving from Sosia's own node](docs/install.md#moving-from-sosias-own-tailnet-node).
 - Without Vulcan or Tailscale, Sosia starts as before and prints nothing about them.
-- A review answer that names a skill or fact with full stops — such as Node.js, .NET, St. Alder, Alder Inc. or a version like 8.1 — is now understood without splitting inside known names, while sentence-ending full stops still keep separate parts apart.
+- Answering the review by talking: a name with a full stop inside it, such as Node.js, ASP.NET or St. Alder, is now understood. A name that starts or ends with one (.NET, Alder Inc.) waits, as before. "Rust. No, Zig expert" no longer stores Rust as expert.
 
 ## 0.16.0: reading your papers and automatic passes
 

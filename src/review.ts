@@ -187,7 +187,6 @@ const UNSURE = /\b(?:maybe|perhaps|probably|unsure|not sure|no idea|guess|don'?t
 const NOT = /\b(?:not|never|no|hardly|barely)\b|n't\b/;
 const EVERY = /\b(?:all|every|each|them|these|those|both|everything|the rest|the others|others|rest)\b/;
 const PIECES = /[.;,!?\n]+|\b(?:but|while|whereas|except|apart from)\b/;
-const PIECE_WORDS = /\b(?:but|while|whereas|except|apart from)\b/g;
 /** Places in the question's list ("the first", "the 2nd", "the last"), in the order the question named them. */
 const PLACES: ReadonlyArray<[number, RegExp]> = [
   [0, /\b(?:first|1st)\b(?: one)?/g],
@@ -205,63 +204,23 @@ type Value = Level | "yes" | "no";
 
 const escape = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const fold = (text: string): string => text.normalize("NFKC").toLowerCase().replace(/[’‘]/g, "'");
-const namePattern = (name: string): RegExp => new RegExp(`(?<![\\p{L}\\p{N}+#])${escape(name)}(?![\\p{L}\\p{N}+#])`, "gu");
+const namePattern = (name: string): RegExp => new RegExp(`(?<![\\p{L}\\p{N}])${escape(name)}(?![\\p{L}\\p{N}+#])`, "gu");
 
 /**
- * Splits a folded answer at punctuation and contrast words. Full stops split
- * everywhere except inside a name known in this talk (longest first, whole
- * name at word boundaries); a known name ending in a full stop keeps its dot
- * and still ends the piece after it.
+ * The answer in pieces, split at punctuation and contrast words. A full stop
+ * strictly inside a known name ("Node.js") does not split. One at the start or
+ * end of a name does, as any other: ".NET" after "(Rust entry)" may just as
+ * well end that sentence.
  */
-function splitPieces(text: string, dottedNames: readonly string[]): string[] {
-  if (!dottedNames.length) return text.split(PIECES);
-  const protectedDots = new Set<number>();
-  const splitAfter = new Set<number>();
-  const claimed = new Uint8Array(text.length);
-  for (const name of dottedNames) {
-    for (const match of text.matchAll(namePattern(name))) {
-      const start = match.index;
-      const end = start + match[0].length;
-      let overlaps = false;
-      for (let i = start; i < end; i++) {
-        if (claimed[i]) {
-          overlaps = true;
-          break;
-        }
-      }
-      if (overlaps) continue;
-      for (let i = start; i < end; i++) {
-        claimed[i] = 1;
-        if (text[i] === ".") protectedDots.add(i);
-      }
-      if (text[end - 1] === ".") splitAfter.add(end);
-    }
+function splitPieces(text: string, names: readonly string[]): string[] {
+  const inside = new Set<number>();
+  for (const name of names) {
+    const from = /^\.*/.exec(name)![0].length, to = name.length - /\.*$/.exec(name)![0].length;
+    for (const { index } of text.matchAll(namePattern(name))) for (let i = index + from; i < index + to; i++) if (text[i] === ".") inside.add(i);
   }
-  const isSep = new Uint8Array(text.length);
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i]!;
-    if (ch === ";" || ch === "," || ch === "!" || ch === "?" || ch === "\n" || (ch === "." && !protectedDots.has(i))) isSep[i] = 1;
-  }
-  for (const match of text.matchAll(PIECE_WORDS)) {
-    const start = match.index;
-    const end = start + match[0].length;
-    for (let i = start; i < end; i++) isSep[i] = 1;
-  }
-  const pieces: string[] = [];
-  let start = 0;
-  for (let i = 0; i < text.length; i++) {
-    if (isSep[i]) {
-      if (i > start) pieces.push(text.slice(start, i));
-      start = i + 1;
-      continue;
-    }
-    if (splitAfter.has(i + 1)) {
-      pieces.push(text.slice(start, i + 1));
-      start = i + 1;
-    }
-  }
-  if (start < text.length) pieces.push(text.slice(start));
-  return pieces;
+  const HIDDEN = "\u0000";
+  const hidden = text.replace(/\./g, (dot, at: number) => (inside.has(at) ? HIDDEN : dot));
+  return hidden.split(PIECES).map((piece) => piece.replaceAll(HIDDEN, "."));
 }
 
 /** The value one piece of the answer gives, "unsure" when it gives more than one or turns it around, null when it gives none. */
@@ -304,8 +263,14 @@ function readAnswer(answer: string, groups: readonly Group[]): { got: Map<Group,
   let everyUnsure = false;
   // A value said for nobody it could place: "the rest" cannot be read without knowing who it meant.
   let stray = false;
-  const dotted = [...new Set(spelled.map((item) => item.name).filter((name) => name.includes(".")))];
-  for (const raw of splitPieces(fold(answer), dotted)) {
+  const heard = new Set<Group>();
+  const folded = fold(answer);
+  /** In doubt: what was named and has no value yet stays waiting, and takes none later. */
+  const close = (more: readonly Group[] = []) => {
+    for (const group of [...pending, ...more]) give(group, "unsure");
+    pending = [];
+  };
+  for (const raw of splitPieces(folded, spelled.map((item) => item.name))) {
     let piece = ` ${raw} `;
     const named: Group[] = [];
     for (const { group, name } of spelled) {
@@ -323,13 +288,12 @@ function readAnswer(answer: string, groups: readonly Group[]): { got: Map<Group,
       // A place the list does not have ("the fifth" of three) cannot be read.
       else if (!group) stray = true;
     }
+    for (const group of named) heard.add(group);
     const value = valueOf(piece, asks);
     if (named.length) {
       if (value === null) {
-        if (NOT.test(piece)) {
-          for (const group of [...pending, ...named]) give(group, "unsure");
-          pending = [];
-        } else pending.push(...named);
+        if (NOT.test(piece)) close(named);
+        else pending.push(...named);
         continue;
       }
       for (const group of [...pending, ...named]) give(group, value);
@@ -337,7 +301,11 @@ function readAnswer(answer: string, groups: readonly Group[]): { got: Map<Group,
       continue;
     }
     // No name: it may finish the names before it, or speak for all of them.
-    if (value === null) continue;
+    if (value === null) {
+      // "Rust. No, Zig expert": the "no" was about Rust.
+      if (NOT.test(piece)) close();
+      continue;
+    }
     if (pending.length) {
       for (const group of pending) give(group, value);
       pending = [];
@@ -347,7 +315,9 @@ function readAnswer(answer: string, groups: readonly Group[]): { got: Map<Group,
     } else stray = true;
   }
   // A name said without a value stays waiting, and "all of them" does not cover it.
-  for (const group of pending) give(group, "unsure");
+  close();
+  // The same for a name the split cut at its first or last full stop: it was said, and not read.
+  for (const { group, name } of spelled) if (!heard.has(group) && (name.startsWith(".") || name.endsWith(".")) && folded.includes(name)) give(group, "unsure");
   // A value said for nobody leaves the rest unclear: it might have meant any of them.
   if (stray) {
     for (const group of groups) if (!got.has(group)) give(group, "unsure");
