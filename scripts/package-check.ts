@@ -22,6 +22,7 @@ export function forbiddenPath(file: string): string | null {
   if (has("training")) return "training data";
   if (/^\.env/.test(name)) return "an environment file";
   if (/\.db(-wal|-shm)?$/.test(name)) return "a database";
+  if (/(^|[-_.])(lib)?(cuda|cublas|cudart|cudnn|nvrtc|nvidia)/i.test(name) && /\.(so|dylib|dll)(\.|$)/i.test(name)) return "an NVIDIA library";
   if (!has("node_modules") && /^(tsconfig.*\.json|vitest\.config\.ts|playwright\.config\.ts|vite\.config\.ts|package-lock\.json|hive\.config\.yaml)$/.test(name)) return "a build or test file";
   return null;
 }
@@ -68,6 +69,66 @@ export function checkTree(tree: string, machine: Machine): Finding[] {
   };
   walk(tree);
   return found;
+}
+
+/**
+ * What ships beside the app (rt-89), on Linux and macOS: llama-server and the
+ * model, each with its licence, both manifests, and the notices of the code
+ * inside llama-server, beside every packed server. Says what is missing,
+ * relative to the package.
+ */
+export function checkVendorTree(tree: string): string[] {
+  const servers: string[] = [];
+  const walk = (at: string) => {
+    for (const entry of fs.readdirSync(at, { withFileTypes: true })) {
+      const file = path.join(at, entry.name);
+      if (entry.isDirectory() && entry.name !== "node_modules") walk(file);
+      else if (entry.isFile() && entry.name === "cli.ts" && path.basename(at) === "src" && fs.existsSync(path.join(at, "..", "package.json"))) servers.push(path.dirname(at));
+    }
+  };
+  walk(tree);
+  if (!servers.length) return ["no packed server to hold vendor/"];
+  const missing: string[] = [];
+  for (const server of servers) {
+    const vendor = path.join(server, "vendor");
+    const rel = (file: string) => path.relative(tree, path.join(vendor, file)).split(path.sep).join("/");
+    const need = (file: string) => {
+      if (!fs.existsSync(path.join(vendor, file))) missing.push(rel(file));
+    };
+    for (const file of ["llama-server.json", "model.json", "llama-server/llama-server", "llama-server/LICENSE", "llama-server/NOTICES", "model/LICENSE"]) need(file);
+    if (fs.existsSync(path.join(vendor, "llama-server.json")) && fs.existsSync(path.join(vendor, "llama-server", "NOTICES"))) {
+      const notices = fs.readFileSync(path.join(vendor, "llama-server", "NOTICES"), "utf8");
+      const build = readJson(path.join(vendor, "llama-server.json")).build as { notices?: { name: string }[] } | undefined;
+      for (const { name } of build?.notices ?? []) if (!notices.includes(`${name} (`)) missing.push(`${rel("llama-server/NOTICES")}: ${name}`);
+    }
+    const models = fs.existsSync(path.join(vendor, "model")) ? fs.readdirSync(path.join(vendor, "model")).filter((name) => name.endsWith(".gguf")) : [];
+    if (!models.length) missing.push(rel("model/*.gguf"));
+  }
+  return missing;
+}
+
+/** What every Linux desktop has: the C and C++ libraries the app itself needs. */
+const LINUX_HAS = /^(ld-linux-[\w-]+|lib(c|m|dl|rt|pthread|stdc\+\+|gcc_s))\.so\.\d+$/;
+const MAC_HAS = /^(\/usr\/lib\/|\/System\/Library\/)/;
+
+/** Of the libraries a packed program names, those that are neither packed beside it nor part of every system. */
+export function foreignLibraries(needed: string[], packed: string[], platform: string = process.platform): string[] {
+  const has = platform === "darwin" ? MAC_HAS : LINUX_HAS;
+  return [...new Set(needed)].filter((name) => !has.test(name) && !packed.includes(name)).sort();
+}
+
+/** The libraries the programs in one folder name themselves: `readelf -d` on Linux, `otool -L` on macOS. */
+export function neededLibraries(dir: string): string[] {
+  return fs.readdirSync(dir).flatMap((name) => {
+    const file = path.join(dir, name);
+    const magic = fs.readFileSync(file).subarray(0, 4).toString("hex");
+    if (magic === "7f454c46") {
+      const said = execFileSync("readelf", ["-dW", file], { encoding: "utf8", env: { ...process.env, LC_ALL: "C" } });
+      return [...said.matchAll(/\(NEEDED\)\s+Shared library: \[([^\]]+)\]/g)].map((m) => m[1]!);
+    }
+    if (magic === "cffaedfe") return execFileSync("otool", ["-L", file], { encoding: "utf8" }).split("\n").slice(1).flatMap((line) => /^\s+(\S+)/.exec(line)?.[1] ?? []);
+    return [];
+  });
 }
 
 /** Rust's name for this computer, as Tauri wants it on the bundled Node. */
