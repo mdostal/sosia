@@ -217,12 +217,16 @@ export interface FactRow {
   useSpans?: Array<{ from: string; to: string | null }>;
   /** Number of distinct visible projects under this role or employer. */
   projects?: number;
+  /** Number of distinct visible clients under this role, employer or its projects. */
+  clients?: number;
   /** Number of distinct visible technologies under this role, employer or project. */
   technologies?: number;
   /** Visible employer and client names for a project. */
   forWhom?: string[];
   /** Visible jobs where a technology was used (up to 3 names, plus how many more). */
   where?: { names: string[]; more: number };
+  /** Visible technologies under a job or project (up to 3 names, most used first then by name, plus how many more). */
+  technologyList?: { names: string[]; more: number };
 }
 
 /** One source at one time: one recording, or one document. A null date is undated, never guessed. */

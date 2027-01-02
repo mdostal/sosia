@@ -315,7 +315,7 @@ describe("the record", () => {
     await userEvent.click(within(table).getByRole("button", { name: /Wheel truing/ }));
     expect(await screen.findByText(/Advanced/)).toBeTruthy();
     expect(screen.getByText(/Something to show/)).toBeTruthy();
-    expect(screen.getByText(/2026-10-01/)).toBeTruthy();
+    expect(screen.getByText(/Last used: Oct 2026/)).toBeTruthy();
     expect(screen.getByText(/“Not on file” does not mean no/)).toBeTruthy();
   });
 
@@ -475,7 +475,7 @@ describe("the record", () => {
     );
     render(<Record open={null} onSessionEnded={() => {}} />);
     await userEvent.click(
-      await screen.findByRole("tab", { name: "Recordings" }),
+      await screen.findByRole("button", { name: "Recordings" }),
     );
     const list = await screen.findByRole("list", { name: "Recordings" });
     expect(
@@ -1188,7 +1188,7 @@ describe("the record's tables (PANT-4405 & rt-82)", () => {
     history.replaceState(null, "", "/#/record?view=roles&only=not-yet");
     let view = render(<App />);
     expect(await screen.findByRole("table", { name: "Jobs" })).toBeTruthy();
-    expect(screen.getByRole("tab", { name: "Jobs" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("button", { name: "Jobs" }).getAttribute("aria-pressed")).toBe("true");
     expect(location.hash).toBe("#/record?view=jobs&only=not-yet");
     view.unmount();
 
@@ -1201,7 +1201,7 @@ describe("the record's tables (PANT-4405 & rt-82)", () => {
     history.replaceState(null, "", "/#/record?view=skills");
     view = render(<App />);
     expect(await screen.findByRole("table", { name: "Technologies" })).toBeTruthy();
-    expect(screen.getByRole("tab", { name: "Technologies" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("button", { name: "Technologies" }).getAttribute("aria-pressed")).toBe("true");
     expect(location.hash).toBe("#/record?view=technologies");
     view.unmount();
   });
@@ -1211,10 +1211,18 @@ describe("the record's tables (PANT-4405 & rt-82)", () => {
       fact(100 + idx, idx === 0 ? "Senior engineer" : `Role ${idx + 1}`, {
         kind: "role",
         employers: [idx === 0 ? "Larkspur Maps" : `Firm ${idx + 1}`],
-        from: "2019",
-        to: "2023",
-        projects: idx === 0 ? 3 : 1,
-        technologies: idx === 0 ? 9 : 2,
+        from: idx === 0 ? "2019-01" : idx === 1 ? "2021-01" : idx === 2 ? "2012-05" : "2019",
+        to: idx === 0 ? "2023-06" : idx === 1 ? "going" : idx === 2 ? null : "2023",
+        end: idx === 1 ? "ongoing" : idx === 2 ? "unknown" : "known",
+        projects: idx === 0 ? 3 : idx === 1 ? 0 : idx === 2 ? 0 : 1,
+        clients: idx === 1 ? 3 : 0,
+        technologies: idx === 0 ? 9 : idx === 2 ? 0 : 2,
+        technologyList:
+          idx === 0
+            ? { names: ["TypeScript", "Orderbase", "Python"], more: 6 }
+            : idx === 2
+              ? { names: [], more: 0 }
+              : { names: ["SQLite", "Git"], more: 0 },
         sources: idx === 0 ? 2 : 1,
         state: idx === 1 ? "taken_in" : "yes",
         takenIn: idx === 1,
@@ -1223,14 +1231,46 @@ describe("the record's tables (PANT-4405 & rt-82)", () => {
       }),
     );
     const projects = [
-      fact(201, "Print orders", { kind: "project", forWhom: ["Larkspur Maps", "Northsea Hydro"], from: "2020", to: "2022", technologies: 4, sources: 2, state: "yes", confirmed: true, fresh: fresh(null) }),
+      fact(201, "Print orders", {
+        kind: "project",
+        forWhom: ["Larkspur Maps", "Northsea Hydro"],
+        from: "2020-02",
+        to: "2022-08",
+        technologies: 4,
+        technologyList: { names: ["Orderbase", "SQLite", "TypeScript"], more: 1 },
+        sources: 2,
+        state: "yes",
+        confirmed: true,
+        fresh: fresh(null),
+      }),
+      fact(202, "Station maps", {
+        kind: "project",
+        forWhom: ["Larkspur Maps"],
+        from: "2014",
+        to: "2014",
+        technologies: 0,
+        technologyList: { names: [], more: 0 },
+        sources: 1,
+        state: "yes",
+        confirmed: true,
+        fresh: fresh(null),
+      }),
     ];
     const techs = [
       fact(301, "SQLite", {
         kind: "skill",
-        useSpans: [{ from: "2012", to: "2015" }, { from: "2018", to: "2023" }],
+        useSpans: [{ from: "2012", to: "2015" }, { from: "2018", to: "going" }],
         where: { names: ["Larkspur Maps", "Moorhen Press", "Gullwing Ferries"], more: 1 },
         sources: 3,
+        state: "yes",
+        confirmed: true,
+        fresh: fresh(null),
+      }),
+      fact(302, "Rust", {
+        kind: "skill",
+        useSpans: [{ from: "2024", to: "2024" }],
+        where: { names: ["Bramblewick Cycles"], more: 0 },
+        sources: 2,
         state: "yes",
         confirmed: true,
         fresh: fresh(null),
@@ -1254,7 +1294,7 @@ describe("the record's tables (PANT-4405 & rt-82)", () => {
       },
       "/api/opened/201": {
         body: {
-          fact: { id: 201, link: "sosia:fact/201", kind: "project", name: "Print orders", from: "2020", to: "2022", state: "yes", takenIn: false },
+          fact: { id: 201, link: "sosia:fact/201", kind: "project", name: "Print orders", from: "2020-02", to: "2022-08", state: "yes", takenIn: false },
           groups: [],
           numbered: [{ n: 1, link: "sosia:evidence/10", name: "cv.txt", passage: "Led Print orders at Larkspur Maps.", also: [] }],
           held: 0,
@@ -1264,13 +1304,30 @@ describe("the record's tables (PANT-4405 & rt-82)", () => {
 
     history.replaceState(null, "", "/#/record");
     render(<App />);
-    // Default is Jobs, 50 rows and Show more; AC 1 Larkspur Maps shows 3 projects, 9 technologies, 2 sources, Yes.
+    // Default is Jobs, 50 rows and Show more; AC 1 & Points 1, 3: formatted dates, projects/clients in words, first 3 technologies + "+N" with accessible count.
     const jobsTable = await screen.findByRole("table", { name: "Jobs" });
     expect(within(jobsTable).getAllByRole("row")).toHaveLength(51); // 1 header + 50 rows
     const firstRow = within(jobsTable).getByRole("button", { name: /Larkspur Maps/ }).closest("tr")!;
     expect(firstRow.textContent).toContain("Senior engineer");
-    expect(firstRow.textContent).toContain("2019 to 2023");
-    expect(within(firstRow).getAllByRole("cell").map((c) => c.textContent)).toEqual(["2019 to 2023", "3", "9", "2", "Yes"]);
+    expect(firstRow.textContent).toContain("Jan 2019 to Jun 2023");
+    const firstCells = within(firstRow).getAllByRole("cell").map((c) => c.textContent);
+    expect(firstCells[0]).toBe("Jan 2019 to Jun 2023");
+    expect(firstCells[1]).toBe("3 projects");
+    expect(firstCells[2]).toContain("TypeScript, Orderbase, Python +6");
+    expect(firstCells[2]).toContain("9 technologies");
+    expect(firstCells[3]).toBe("2");
+    expect(firstCells[4]).toBe("Yes");
+    // Row 2: still going + 3 clients. Row 3: end not on file + 0 projects + Not on file technologies.
+    const row2 = within(jobsTable).getByRole("button", { name: /Firm 2(?!\d)/ }).closest("tr")!;
+    expect(row2.textContent).toContain("Jan 2021, still going");
+    expect(row2.textContent).toContain("3 clients");
+    const row3 = within(jobsTable).getByRole("button", { name: /Firm 3(?!\d)/ }).closest("tr")!;
+    expect(row3.textContent).toContain("May 2012, end not on file");
+    expect(within(row3).getAllByRole("cell")[1]!.textContent).toBe("0");
+    expect(within(row3).getAllByRole("cell")[2]!.textContent).toContain("Not on file");
+    // Row 4: 1 project (singular).
+    const row4 = within(jobsTable).getByRole("button", { name: /Firm 4(?!\d)/ }).closest("tr")!;
+    expect(within(row4).getAllByRole("cell")[1]!.textContent).toBe("1 project");
 
     // AC 5: Show more loads remaining 10 rows and focuses row 51.
     await userEvent.click(screen.getByRole("button", { name: /Show more/i }));
@@ -1282,15 +1339,25 @@ describe("the record's tables (PANT-4405 & rt-82)", () => {
     // AC 3: Only taken in automatically sends only=taken-in to server.
     await userEvent.click(screen.getByRole("button", { name: "Only taken in automatically" }));
     expect(location.hash).toBe("#/record?only=taken-in");
-    expect(await screen.findByRole("button", { name: /Firm 2/ })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: /Firm 2(?!\d)/ })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Larkspur Maps/ })).toBeNull();
 
-    // AC 6: Projects tab & opening "Print orders" opens Page and Close restores focus.
-    await userEvent.click(screen.getByRole("tab", { name: "Projects" }));
+    // AC 6: Projects tab & opening "Print orders" opens Page and Close restores focus; dates & technology previews shown.
+    await userEvent.click(screen.getByRole("button", { name: "Projects" }));
     const projTable = await screen.findByRole("table", { name: "Projects" });
     const printBtn = within(projTable).getByRole("button", { name: /Print orders/ });
-    expect(printBtn.closest("tr")!.textContent).toContain("Larkspur Maps, Northsea Hydro");
+    const printTr = printBtn.closest("tr")!;
+    expect(printTr.textContent).toContain("Larkspur Maps, Northsea Hydro");
+    expect(printTr.textContent).toContain("Feb 2020 to Aug 2022");
+    expect(printTr.textContent).toContain("Orderbase, SQLite, TypeScript +1");
+    expect(printTr.textContent).toContain("4 technologies");
+    const stationTr = within(projTable).getByRole("button", { name: /Station maps/ }).closest("tr")!;
+    expect(stationTr.textContent).toContain("some time in 2014");
     await userEvent.click(printBtn);
+    // Split list beside open page also uses formatted dates, never raw ISO.
+    const splitList = screen.getByLabelText("Projects list");
+    expect(splitList.textContent).toContain("Feb 2020 to Aug 2022");
+    expect(splitList.textContent).not.toContain("2020-02");
     await userEvent.click(await screen.findByRole("button", { name: /cv\.txt/ }));
     expect(await screen.findByText("Led Print orders at Larkspur Maps.")).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: /^Close/ }));
@@ -1304,13 +1371,15 @@ describe("the record's tables (PANT-4405 & rt-82)", () => {
     await userEvent.click(within(emptyRegion).getByRole("button", { name: /Clear filter/i }));
     expect(await screen.findByRole("table", { name: "Projects" })).toBeTruthy();
 
-    // AC 8: Technologies shows "and 1 more" and years of use without "since".
-    await userEvent.click(screen.getByRole("tab", { name: "Technologies" }));
+    // AC 8 & Point 1: Technologies shows "and 1 more", "still going" without "since", and a bare year alone.
+    await userEvent.click(screen.getByRole("button", { name: "Technologies" }));
     const techTable = await screen.findByRole("table", { name: "Technologies" });
     const sqlRow = within(techTable).getByRole("button", { name: /SQLite/ }).closest("tr")!;
     expect(sqlRow.textContent).toContain("Larkspur Maps, Moorhen Press, Gullwing Ferries and 1 more");
-    expect(sqlRow.textContent).toContain("2012 to 2015, 2018 to 2023");
+    expect(sqlRow.textContent).toContain("2012 to 2015; 2018, still going");
     expect(sqlRow.textContent).not.toMatch(/\bsince\b/i);
+    const rustRow = within(techTable).getByRole("button", { name: /Rust/ }).closest("tr")!;
+    expect(rustRow.textContent).toContain("some time in 2024");
   });
 
   it("shows error state with Try again when facts fail to load", async () => {
@@ -1345,7 +1414,7 @@ describe("the record's tables (PANT-4405 & rt-82)", () => {
     history.replaceState(null, "", `/${recordHref({})}`);
     render(<App />);
     await screen.findByRole("table", { name: "Jobs" });
-    await userEvent.click(screen.getByRole("tab", { name: "Other" }));
+    await userEvent.click(screen.getByRole("button", { name: "Other" }));
     const other = await screen.findByRole("table", { name: "Other facts" });
     expect(names(other)).toEqual(["Frame building course"]);
     expect(within(other).getByText("Education")).toBeTruthy();
@@ -1354,7 +1423,7 @@ describe("the record's tables (PANT-4405 & rt-82)", () => {
     expect(asked[0]).not.toContain("employer");
     expect(asked[0]).toContain("client");
     expect(asked[0]).not.toContain("certification");
-    await userEvent.click(screen.getByRole("tab", { name: "All facts" }));
+    await userEvent.click(screen.getByRole("button", { name: "All facts" }));
     const every = await screen.findByRole("table", { name: "All facts" });
     expect(names(every)).toEqual(["Bramble Frames", "Frame building course", "Lean shop floor"]);
     expect(location.hash).toBe("#/record?view=facts");

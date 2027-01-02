@@ -33,8 +33,9 @@ import {
   type Piece,
   type PieceKind,
 } from "./explain-words.ts";
-import { SureMark } from "./Marks.tsx";
-import { SURE, type SureState } from "./states.ts";
+import { formatDates } from "./dates.ts";
+import { SureMark, ToldMark } from "./Marks.tsx";
+import { SURE, type SureState, tieWords } from "./states.ts";
 
 // Structurally identical to rt-78's `web/src/api/opened.ts` so opened pages drop in directly.
 export type CareerNodeKind =
@@ -125,6 +126,8 @@ export interface PageLine {
   note?: string | null;
   /** How-sure state rendered on opened-page lines. */
   sureState?: SureState | null;
+  /** What the mark is about, where that is not the line itself. */
+  markSays?: string;
   /** 1-based source numbers backing this line. */
   refs: number[];
   /** Key of the parent line this line stands under (JobCard flat nesting). */
@@ -215,7 +218,6 @@ const YEAR_GROUP_THRESHOLD = 20;
 const TWO_COL_REM = 47;
 const WIDE_VIEWPORT_PX = 1100;
 
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const MONTH_PREFIXES = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 
 function normalizeDateToken(raw: string, allowGoing = false): string | null {
@@ -273,28 +275,6 @@ function parseDateChoiceLabel(raw: string): ParsedDateChoice | null {
   if ((leftRaw !== "?" && !from) || (rightRaw !== "?" && !to)) return null;
   if (!from && !to) return null;
   return { kind: "range", from, to };
-}
-
-function formatShortDate(iso: string): string {
-  if (iso === "going") return "still going";
-  if (iso.length === 4) return iso;
-  const m = /^(\d{4})-(\d{2})/.exec(iso);
-  if (!m) return iso;
-  const month = MONTHS[Number(m[2]) - 1];
-  return month ? `${month} ${m[1]}` : iso;
-}
-
-function formatOpenedDates(from: string | null, to: string | null): string | null {
-  if (!from && !to) return null;
-  if (from && to === "going") return `since ${formatShortDate(from)}`;
-  if (from && to) {
-    const f = formatShortDate(from);
-    const t = formatShortDate(to);
-    if (f === t) return from.length === 4 ? `some time in ${f}` : f;
-    return `${f} to ${t}`;
-  }
-  if (from) return `from ${formatShortDate(from)}`;
-  return `until ${formatShortDate(to!)}`;
 }
 
 function mapNodeKind(kind: CareerNodeKind): PieceKind {
@@ -1036,8 +1016,11 @@ export function Page({
         name: line.name ?? CARD_WORDS.heldPieceTitle,
         link: line.link,
         suggestion: line.suggestion,
-        dates: formatOpenedDates(line.from, line.to),
+        dates: formatDates(line.from, line.to),
         sureState,
+        ...(sureState === "waiting" && keyPrefix === "projects" && (opened.fact.kind === "role" || opened.fact.kind === "employer")
+          ? { markSays: tieWords(effectiveCanAnswer) }
+          : {}),
         refs: line.sources,
         nested,
         disputed: Boolean(line.conflict && line.state !== "yes" && line.state !== "gigradar"),
@@ -1341,6 +1324,7 @@ export function Page({
     if (line.sureState === "yes") {
       return line.refs.length > 0 ? <span className="pg-mark-yes soft">{SURE.yes.word}</span> : null;
     }
+    if (line.markSays) return <ToldMark state={line.sureState} says={line.markSays} />;
     if (line.sureState === "auto" || line.sureState === "waiting") {
       return <SureMark state={line.sureState} alone />;
     }

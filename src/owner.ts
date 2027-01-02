@@ -104,12 +104,16 @@ export interface FactRow {
   useSpans?: Array<{ from: string; to: string | null }>;
   /** Distinct visible projects under this role or employer. */
   projects?: number;
+  /** Distinct visible clients under this role, employer or its projects. */
+  clients?: number;
   /** Distinct visible technologies under this role, employer or project. */
   technologies?: number;
   /** Visible employer and client names for a project. */
   forWhom?: string[];
   /** Visible jobs where a technology was used (up to 3 names, plus how many more). */
   where?: { names: string[]; more: number };
+  /** Visible technologies under a job or project (up to 3 names, most used first then by name, plus how many more). */
+  technologyList?: { names: string[]; more: number };
 }
 
 const EMPLOYER_STATE_RANK: Record<PieceState, number> = { yes: 4, gigradar: 3, taken_in: 2, waits: 1, denied: 0, held: 0 };
@@ -536,6 +540,46 @@ export function listFacts(
       if (e.relation === "part_of" && lightById.get(e.from)?.kind === "project") into.add(e.from);
     }
   };
+  const clientsOfNode = (nodeId: number, into: Set<number>) => {
+    for (const e of visibleOut.get(nodeId) ?? []) {
+      const target = lightById.get(e.to);
+      if (target?.kind === "client" && (e.relation === "client_of" || e.relation === "part_of")) into.add(e.to);
+    }
+    for (const e of visibleIn.get(nodeId) ?? []) {
+      const src = lightById.get(e.from);
+      if (src?.kind === "client" && (e.relation === "client_of" || e.relation === "part_of")) into.add(e.from);
+    }
+  };
+  // Count how many distinct visible work pieces use each referenced technology, cached once per listFacts call.
+  const techUsageCache = new Map<number, number>();
+  const techUseCount = (techId: number): number => {
+    const cached = techUsageCache.get(techId);
+    if (cached !== undefined) return cached;
+    const work = new Set<number>();
+    for (const e of visibleIn.get(techId) ?? []) {
+      if (e.relation === "uses_skill" && WORK_KINDS.has(lightById.get(e.from)!.kind)) work.add(e.from);
+    }
+    for (const e of visibleOut.get(techId) ?? []) {
+      if ((e.relation === "practiced_in" || e.relation === "learned_in") && WORK_KINDS.has(lightById.get(e.to)!.kind)) work.add(e.to);
+    }
+    techUsageCache.set(techId, work.size);
+    return work.size;
+  };
+  const summarizeTechs = (techIds: Set<number>): { names: string[]; more: number } => {
+    if (techIds.size === 0) return { names: [], more: 0 };
+    const ordered = [...techIds]
+      .map((tid) => ({ name: lightById.get(tid)!.name, uses: techUseCount(tid) }))
+      .sort((a, b) => (b.uses !== a.uses ? b.uses - a.uses : a.name.localeCompare(b.name, "en")));
+    const uniqueNames: string[] = [];
+    const seen = new Set<string>();
+    for (const entry of ordered) {
+      if (!seen.has(entry.name)) {
+        seen.add(entry.name);
+        uniqueNames.push(entry.name);
+      }
+    }
+    return { names: uniqueNames.slice(0, 3), more: Math.max(0, uniqueNames.length - 3) };
+  };
   const employersOfVisibleNode = (nodeId: number): LightNode[] => {
     const out: LightNode[] = [];
     for (const e of visibleOut.get(nodeId) ?? []) {
@@ -566,25 +610,35 @@ export function listFacts(
     let to: string | null = node?.end === "ongoing" ? "going" : (node?.validTo ?? null);
 
     let projects: number | undefined;
+    let clients: number | undefined;
     let technologies: number | undefined;
     let forWhom: string[] | undefined;
     let whereField: { names: string[]; more: number } | undefined;
+    let technologyList: { names: string[]; more: number } | undefined;
     let useSpans: Array<{ from: string; to: string | null }> | undefined;
 
     if (row.kind === "role" || row.kind === "employer") {
       const projIds = new Set<number>();
+      const clientIds = new Set<number>();
       const techIds = new Set<number>();
       projectsOfNode(id, projIds);
+      clientsOfNode(id, clientIds);
       techsOfNode(id, techIds);
       if (row.kind === "role") {
         for (const emp of employersOfVisibleNode(id)) {
           projectsOfNode(emp.id, projIds);
+          clientsOfNode(emp.id, clientIds);
           techsOfNode(emp.id, techIds);
         }
       }
-      for (const pid of projIds) techsOfNode(pid, techIds);
+      for (const pid of projIds) {
+        clientsOfNode(pid, clientIds);
+        techsOfNode(pid, techIds);
+      }
       projects = projIds.size;
+      clients = clientIds.size;
       technologies = techIds.size;
+      technologyList = summarizeTechs(techIds);
     } else if (row.kind === "project") {
       const namesSeen = new Set<string>();
       const whom: string[] = [];
@@ -607,6 +661,7 @@ export function listFacts(
       const techIds = new Set<number>();
       techsOfNode(id, techIds);
       technologies = techIds.size;
+      technologyList = summarizeTechs(techIds);
     } else if (TECH_KINDS.has(row.kind)) {
       const workIds = new Set<number>();
       for (const e of visibleIn.get(id) ?? []) {
@@ -688,9 +743,11 @@ export function listFacts(
       to,
       ...(useSpans !== undefined ? { useSpans } : {}),
       ...(projects !== undefined ? { projects } : {}),
+      ...(clients !== undefined ? { clients } : {}),
       ...(technologies !== undefined ? { technologies } : {}),
       ...(forWhom !== undefined ? { forWhom } : {}),
       ...(whereField !== undefined ? { where: whereField } : {}),
+      ...(technologyList !== undefined ? { technologyList } : {}),
     };
   });
   return {

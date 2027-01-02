@@ -335,6 +335,27 @@ select {
   color: var(--on-twin);
 }
 
+/* A mark that says what it is about (rt-82). */
+.mk-told {
+  position: relative;
+}
+
+.mk-tip-box {
+  position: absolute;
+  z-index: 5;
+  left: 0;
+  bottom: 100%;
+  width: max-content;
+  max-width: 15rem;
+  padding: 6px 10px;
+  border: 1.5px solid var(--edge);
+  border-radius: var(--radius-medium);
+  background: var(--lift);
+  color: var(--ink);
+  font: var(--weight-regular) var(--text-xs) / 1.35 var(--font-body);
+  text-align: left;
+}
+
 .mk-disc {
   fill: var(--you-pale);
 }
@@ -8143,6 +8164,21 @@ html:has(.yu-axis) {
   min-width: 0;
 }
 
+/* A button, a field and a choice take the browser's own font unless told otherwise. */
+:where(.rec-root) :where(button, input, select) {
+  font-family: inherit;
+}
+
+@media (max-width: 760px) {
+  .rec-root .find-row input {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .rec-root .find-kind {
+    flex-basis: 100%;
+  }
+}
+
 .rec-copy {
   padding: 10px 14px;
   border-left: 4px solid var(--edge);
@@ -8168,60 +8204,16 @@ html:has(.yu-axis) {
   }
 }
 
-.rec-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  margin-bottom: var(--space-3);
-}
-.rec-tab {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: var(--min-target);
-  padding: 0 14px;
-  border: 1.5px solid var(--edge);
-  border-radius: var(--radius-full);
-  background: var(--lift);
-  color: var(--ink);
-  font: var(--weight-regular) var(--text-sm) / 1.2 var(--font-body);
-  white-space: nowrap;
-  cursor: pointer;
-  transition: transform var(--mo-touch) ease-out;
-}
-.rec-tab:active {
-  transform: scale(var(--mo-press));
-}
-.rec-tab[aria-selected="true"] {
-  border: 2.5px solid var(--ink);
-  font-weight: var(--weight-bold);
-  padding: 0 13px;
-}
-.rec-tab .w {
-  display: grid;
-  justify-items: center;
-}
-.rec-tab .w::after {
-  content: attr(data-w);
-  height: 0;
-  visibility: hidden;
-  font-weight: var(--weight-bold);
-  overflow: hidden;
-}
-@media (hover: hover) {
-  .rec-tab:hover:not([aria-selected="true"]) {
-    box-shadow: 0 0 0 1.5px var(--ink);
-  }
-}
+/* Nine views: smaller on a phone, so that they take no more rows than they must. */
 @media (max-width: 760px) {
-  .rec-tabs {
+  .rec-root .tabs {
     gap: 6px;
   }
-  .rec-tab {
+  .rec-root .tab {
     padding: 0 12px;
     font-size: var(--text-xs);
   }
-  .rec-tab[aria-selected="true"] {
+  .rec-root .tab[aria-pressed="true"] {
     padding: 0 11px;
   }
 }
@@ -8252,10 +8244,6 @@ html:has(.yu-axis) {
   white-space: normal;
   text-align: left;
   cursor: pointer;
-  transition: transform var(--mo-touch) ease-out;
-}
-.rec-filter:active {
-  transform: scale(var(--mo-press));
 }
 .rec-filter[aria-pressed="true"] {
   border: 2.5px solid var(--ink);
@@ -8638,14 +8626,12 @@ html:has(.yu-axis) {
 
 @media (forced-colors: active) {
   .rec-copy,
-  .rec-tab,
   .rec-filter,
   .rec-block,
   .rec-state,
   .rec-err {
     border-color: CanvasText;
   }
-  .rec-tab[aria-selected="true"],
   .rec-filter[aria-pressed="true"],
   .rec-list-btn[aria-current="true"],
   .rec-block.is-open {

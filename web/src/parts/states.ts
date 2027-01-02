@@ -195,6 +195,8 @@ export const sureSpoken = (state: SureState): string => SURE[state].spoken ?? SU
 
 /** What a waiting piece says in a sentence. Where nobody can answer (a version without answers, a copy), no word promises that it waits for one. */
 export const waitsWords = (canAnswer: boolean): string => (canAnswer ? "waits for your yes" : "not yet, you have not said yes");
+/** On a job's page the mark at a project is about the tie between the two, not about the project. */
+export const tieWords = (canAnswer: boolean): string => `that it belongs to this job${canAnswer ? " " : ": "}${waitsWords(canAnswer)}`;
 /** The same for a number of them, after the number. */
 export const waitCount = (n: number, canAnswer: boolean): string => (!canAnswer ? "without your yes so far" : n === 1 ? "waits for you" : "wait for you");
 

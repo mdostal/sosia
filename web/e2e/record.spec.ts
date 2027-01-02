@@ -180,7 +180,7 @@ test("a fact that waits is said yes to, and another no, and the record shows bot
   await expect(page.getByRole("listitem", { name: "TIG welding", exact: true })).toHaveCount(0);
   await expect(page.getByRole("listitem", { name: "Kubernetes", exact: true })).toHaveCount(0);
   await page.getByRole("link", { name: /Record/ }).click();
-  await page.getByRole("tab", { name: "Technologies" }).click();
+  await page.getByRole("group", { name: "Show" }).getByRole("button", { name: "Technologies", exact: true }).click();
   await expect(page.getByRole("row", { name: /TIG welding/ })).toContainText("Yes");
 });
 
@@ -323,7 +323,7 @@ test("rt-82 AC 1, 2, 3, 6, 7, 8: Jobs, Projects, Technologies, filters, opened P
   await page.goto(page.url().replace(/#.*$/, "") + "#/record");
 
   // Default tab is Jobs, no piece open yet.
-  await expect(page.getByRole("tab", { name: "Jobs" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("group", { name: "Show" }).getByRole("button", { name: "Jobs", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("article.opened.pg")).toHaveCount(0);
   const jobs = page.getByRole("table", { name: "Jobs" });
   await expect(jobs).toBeVisible();
@@ -334,12 +334,17 @@ test("rt-82 AC 1, 2, 3, 6, 7, 8: Jobs, Projects, Technologies, filters, opened P
   expect(jobsText).not.toContain("Secret project");
   expect(jobsText).not.toContain("SECRET_HELD_RECORD_99");
 
-  // AC 1: Larkspur Maps (Senior software developer) shows 3 projects, 9 technologies, 2 distinct sources, Yes.
+  // AC 1 & Points 1, 3: Larkspur Maps (Senior software developer) shows formatted dates, 3 projects, first 3 technologies + "+6" (with accessible 9 technologies), 2 distinct sources, Yes.
   const larkRow = jobs.locator("tbody tr", { hasText: "Senior software developer" });
   await expect(larkRow).toContainText("Larkspur Maps");
-  await expect(larkRow).toContainText("2019-01 to 2023-06");
+  await expect(larkRow).toContainText("Jan 2019 to Jun 2023");
   const larkCells = await larkRow.locator("td").allTextContents();
-  expect(larkCells).toEqual(["2019-01 to 2023-06", "3", "9", "2", "Yes"]);
+  expect(larkCells[0]).toBe("Jan 2019 to Jun 2023");
+  expect(larkCells[1]).toBe("3 projects");
+  expect(larkCells[2]).toContain("SQLite, Orderbase, TypeScript +6");
+  expect(larkCells[2]).toContain("9 technologies");
+  expect(larkCells[3]).toBe("2");
+  expect(larkCells[4]).toBe("Yes");
 
   // AC 2: Thistledown Tools cited by 2 close resume versions counts as 1 source (not 2).
   const thistleRow = jobs.locator("tbody tr", { hasText: "Thistledown Tools" });
@@ -368,24 +373,61 @@ test("rt-82 AC 1, 2, 3, 6, 7, 8: Jobs, Projects, Technologies, filters, opened P
   expect(listBox.width).toBeGreaterThanOrEqual(276);
   expect(listBox.width).toBeLessThanOrEqual(284);
   await expect(listCol.locator("button[aria-current='true']")).toContainText("Senior software developer");
+  await expect(listCol.locator("button[aria-current='true']")).toContainText("Jan 2019 to Jun 2023");
   await expect(opened).not.toContainText("Secret project");
+
+  // Point 5: Print orders' "?" mark explains that its tie to this job waits for your yes (hover, focus, and screen reader).
+  const printLine = opened.locator("li.pg-line", { hasText: "Print orders" }).first();
+  const tieMark = printLine.getByRole("img", { name: "that it belongs to this job waits for your yes" });
+  await expect(tieMark).toBeVisible();
+  await tieMark.hover();
+  await expect(tieMark.locator(".mk-tip-box")).toBeVisible();
+  await expect(tieMark.locator(".mk-tip-box")).toHaveText("that it belongs to this job waits for your yes");
+  await tieMark.focus();
+  await expect(tieMark).toBeFocused();
+  await expect(tieMark.locator(".mk-tip-box")).toBeVisible();
+
+  // Point 2: Every visible text element on the Record screen (including the 280 px list beside the opened page) uses a token font.
+  const badFonts = await page.evaluate(() => {
+    const allowed = /^"?Alegreya(?:\s+Sans)?"?(?:,|$)/i;
+    const faults: string[] = [];
+    const root = document.querySelector("main") ?? document.body;
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let node: Node | null;
+    while ((node = walker.nextNode())) {
+      if (!node.textContent || !node.textContent.trim()) continue;
+      const el = node.parentElement;
+      if (!el) continue;
+      const cs = getComputedStyle(el);
+      if (cs.display === "none" || cs.visibility === "hidden") continue;
+      if (!allowed.test(cs.fontFamily.trim())) {
+        faults.push(`${el.tagName.toLowerCase()}.${el.className}: ${cs.fontFamily} ("${node.textContent.trim().slice(0, 30)}")`);
+      }
+    }
+    return faults;
+  });
+  expect(badFonts).toEqual([]);
+
   await opened.getByRole("button", { name: /^Close/ }).click();
   await expect(opened).toHaveCount(0);
   await expect(jobs.locator("tbody tr", { hasText: "Senior software developer" }).getByRole("button")).toBeFocused();
 
-  // Projects tab: Print orders shows Larkspur Maps + Tansy & Rook, 2020-02 to 2022-08, 3 technologies, 2 sources, Yes.
-  await page.getByRole("tab", { name: "Projects" }).click();
+  // Projects tab: Print orders shows Larkspur Maps + Tansy & Rook, Feb 2020 to Aug 2022, first 3 technologies, 2 sources, Yes.
+  await page.getByRole("group", { name: "Show" }).getByRole("button", { name: "Projects", exact: true }).click();
   const projects = page.getByRole("table", { name: "Projects" });
   const printRow = projects.locator("tbody tr", { hasText: "Print orders" });
   await expect(printRow).toContainText("Larkspur Maps");
   await expect(printRow).toContainText("Tansy & Rook");
+  await expect(printRow).toContainText("Feb 2020 to Aug 2022");
+  await expect(printRow).toContainText("SQLite, Orderbase, TypeScript");
+  await expect(printRow).toContainText("3 technologies");
   await expect(projects).not.toContainText("Secret project");
   await printRow.getByRole("button").click();
   await expect(page.locator("article.opened.pg")).toContainText("Print orders");
   await page.locator("article.opened.pg").getByRole("button", { name: /^Close/ }).click();
 
   // AC 3 & AC 8: Technologies tab shows Orderbase taken in automatically (Not yet + Taken in), SQLite with "and 1 more" and no "since".
-  await page.getByRole("tab", { name: "Technologies" }).click();
+  await page.getByRole("group", { name: "Show" }).getByRole("button", { name: "Technologies", exact: true }).click();
   const techs = page.getByRole("table", { name: "Technologies" });
   const orderbaseRow = techs.locator("tbody tr", { hasText: "Orderbase" });
   await expect(orderbaseRow).toContainText("Not yet");
@@ -413,16 +455,16 @@ test("rt-82 AC 4: old addresses view=roles, view=employers and view=skills redir
   const base = page.url().replace(/#.*$/, "");
 
   await page.goto(`${base}#/record?view=roles&only=one-source`);
-  await expect(page.getByRole("tab", { name: "Jobs" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("group", { name: "Show" }).getByRole("button", { name: "Jobs", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("table", { name: "Jobs" })).toBeVisible();
   await expect(page).toHaveURL(/#\/record\?view=jobs&only=one-source$/);
 
   await page.goto(`${base}#/record?view=employers`);
-  await expect(page.getByRole("tab", { name: "Jobs" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("group", { name: "Show" }).getByRole("button", { name: "Jobs", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(page).toHaveURL(/#\/record\?view=jobs$/);
 
   await page.goto(`${base}#/record?view=skills`);
-  await expect(page.getByRole("tab", { name: "Technologies" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("group", { name: "Show" }).getByRole("button", { name: "Technologies", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("table", { name: "Technologies" })).toBeVisible();
   await expect(page).toHaveURL(/#\/record\?view=technologies$/);
 });
@@ -463,7 +505,7 @@ test("rt-82 states: empty twin, nothing-found search, and load error with Try ag
     if (fail) return route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: { code: "internal", message: "boom" } }) });
     return route.continue();
   });
-  await page.getByRole("tab", { name: "Projects" }).click();
+  await page.getByRole("group", { name: "Show" }).getByRole("button", { name: "Projects", exact: true }).click();
   const alert = page.locator(".rec-err[role='alert']");
   await expect(alert).toContainText("Could not be read");
   await expect(alert).toContainText("Nothing was changed.");
@@ -502,14 +544,18 @@ test("rt-82 keyboard-only walkthrough and reduced motion", async ({ page, serve 
   expect(motion.touch).toMatch(/^0m?s$/);
   expect(motion.press).toBe("1");
 
-  // Keyboard tab navigation (ArrowRight, Home) + filter toggle + Enter open + Escape close restores focus.
-  const jobsTab = page.getByRole("tab", { name: "Jobs" });
+  // Keys: Tab to the next view, Enter picks it, and back again; then a filter, Enter to open, Escape back to the row.
+  const show = page.getByRole("group", { name: "Show" });
+  const jobsTab = show.getByRole("button", { name: "Jobs", exact: true });
+  const projectsTab = show.getByRole("button", { name: "Projects", exact: true });
   await jobsTab.focus();
-  await page.keyboard.press("ArrowRight");
-  await expect(page.getByRole("tab", { name: "Projects" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(projectsTab).toBeFocused();
+  await page.keyboard.press("Enter");
   await expect(page.getByRole("table", { name: "Projects" })).toBeVisible();
-  await page.keyboard.press("Home");
-  await expect(jobsTab).toBeFocused();
+  await expect(projectsTab).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Enter");
   await expect(page.getByRole("table", { name: "Jobs" })).toBeVisible();
 
   const filterBtn = page.getByRole("button", { name: "One source so far" });
@@ -561,9 +607,21 @@ for (const vp of [
       expect(overflow).toBe(false);
 
       if (vp.width <= 390) {
+        // Point 4: on a phone, the search field and its Search button stand in one row, Only stays on the line of its select, and tabs are not pushed down further.
+        const qBox = (await page.locator("#find-q").boundingBox())!;
+        const searchBtnBox = (await page.locator(".find-row button[type='submit']").boundingBox())!;
+        const onlyLabelBox = (await page.locator("label[for=find-kind]").boundingBox())!;
+        const onlySelectBox = (await page.getByLabel("Only", { exact: true }).boundingBox())!;
+        const tabsBox = (await page.locator(".rec-root .tabs").boundingBox())!;
+        expect(Math.abs(qBox.y + qBox.height / 2 - (searchBtnBox.y + searchBtnBox.height / 2))).toBeLessThan(4);
+        expect(qBox.x + qBox.width).toBeLessThanOrEqual(searchBtnBox.x + 1);
+        expect(Math.abs(onlyLabelBox.y + onlyLabelBox.height / 2 - (onlySelectBox.y + onlySelectBox.height / 2))).toBeLessThan(4);
+        expect(onlySelectBox.y).toBeGreaterThanOrEqual(qBox.y + qBox.height - 1);
+        expect(tabsBox.y).toBeLessThanOrEqual(270);
+
         const shortButtons = await page.evaluate(() => {
           const bad: string[] = [];
-          for (const el of Array.from(document.querySelectorAll<HTMLElement>(".rec-tab, .rec-filter, .rec-block-btn"))) {
+          for (const el of Array.from(document.querySelectorAll<HTMLElement>(".rec-root .tab, .rec-filter, .rec-block-btn"))) {
             if (el.offsetParent === null) continue;
             const r = el.getBoundingClientRect();
             if (r.height < 43.5) bad.push(`${el.textContent?.trim()}:${Math.round(r.height)}`);
@@ -572,6 +630,27 @@ for (const vp of [
         });
         expect(shortButtons).toEqual([]);
       }
+
+      // Point 2: every visible text element on the screen uses a token font at every viewport & theme.
+      const nonTokenFonts = await page.evaluate(() => {
+        const allowed = /^"?Alegreya(?:\s+Sans)?"?(?:,|$)/i;
+        const faults: string[] = [];
+        const root = document.querySelector("main") ?? document.body;
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        let node: Node | null;
+        while ((node = walker.nextNode())) {
+          if (!node.textContent || !node.textContent.trim()) continue;
+          const el = node.parentElement;
+          if (!el) continue;
+          const cs = getComputedStyle(el);
+          if (cs.display === "none" || cs.visibility === "hidden") continue;
+          if (!allowed.test(cs.fontFamily.trim())) {
+            faults.push(`${el.tagName.toLowerCase()}.${el.className}: ${cs.fontFamily}`);
+          }
+        }
+        return faults;
+      });
+      expect(nonTokenFonts).toEqual([]);
 
       const { violations } = await new AxeBuilder({ page }).analyze();
       const serious = violations.filter((v) => v.impact === "serious" || v.impact === "critical");

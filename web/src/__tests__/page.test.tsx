@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
@@ -935,5 +935,52 @@ describe("Page widened opened mode (rt-79)", () => {
     expect(screen.getByRole("heading", { level: 2, name: "Harbour Safety Level 2" })).toBeTruthy();
     expect(screen.getByText(/copy of what GigRadar holds/)).toBeTruthy();
     expect(screen.getByRole("heading", { level: 3, name: /^Given by\s+1$/ })).toBeTruthy();
+  });
+
+  it("explains the '?' mark on a project line of an opened job for pointer, keyboard focus and screen readers", () => {
+    const openedJob: Opened = {
+      fact: {
+        id: 10,
+        link: "sosia:fact/10",
+        kind: "role",
+        name: "Senior software developer",
+        from: "2019-01",
+        to: "2023-06",
+        state: "yes",
+        takenIn: false,
+      },
+      groups: [
+        {
+          kind: "projects",
+          lines: [
+            {
+              name: "Print orders",
+              link: "sosia:fact/21",
+              state: "waits",
+              takenIn: false,
+              from: "2020-02",
+              to: "2022-08",
+              sources: [1, 2],
+            },
+          ],
+        },
+      ],
+      numbered: makeOpenedSources(2),
+      held: 0,
+    };
+
+    render(<Page opened={openedJob} state="ready" canAnswer />);
+    const mark = screen.getByRole("img", { name: "that it belongs to this job waits for your yes" });
+    expect(mark.getAttribute("tabindex")).toBe("0");
+    const box = mark.querySelector<HTMLElement>(".mk-tip-box")!;
+    expect(box.hidden).toBe(true);
+    fireEvent.mouseEnter(mark);
+    expect(box.hidden).toBe(false);
+    expect(box.textContent).toBe("that it belongs to this job waits for your yes");
+    fireEvent.mouseLeave(mark);
+    fireEvent.focus(mark);
+    expect(box.hidden).toBe(false);
+    fireEvent.keyDown(mark, { key: "Escape" });
+    expect(box.hidden).toBe(true);
   });
 });

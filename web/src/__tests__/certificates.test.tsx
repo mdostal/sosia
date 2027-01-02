@@ -35,7 +35,7 @@ it("Record has Certificates with giver, number, earned date and expiry, preservi
   server();
   render(<Record open={null} view="certificates" onSessionEnded={() => {}} />);
   const table = await screen.findByRole("table", { name: "Certificates" });
-  expect(screen.getByRole("tab", { name: "Certificates" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Certificates" })).toBeTruthy();
   expect(within(table).getByText("Ember Guild")).toBeTruthy();
   expect(within(table).getByText("EG-12")).toBeTruthy();
   expect(within(table).getByText("Earned 2019; expiry 2022")).toBeTruthy();

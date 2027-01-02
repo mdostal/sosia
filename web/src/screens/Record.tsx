@@ -1,15 +1,17 @@
 // Everything on file: Jobs, Projects, Technologies, Certificates, every other kind of fact,
 // evidence, recordings and what is held, with search and the opened page (Brief G, rt-82).
 // Read only: nothing here changes the twin. Unknown is "Not on file", never "no".
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { ApiError, get, type EvidenceRow, type FactRow, type Found, type Level, type Page as PageData, type RecordingRow, type Status } from "../api.ts";
 import { getOpened, type Opened } from "../api/opened.ts";
 import { getStatus, whyNotOpen } from "../parts/cannot-open.ts";
+import { formatDates, formatShortDate } from "../parts/dates.ts";
 import { Mark, MarkKey, Shape, SureMark, YourYes } from "../parts/Marks.tsx";
 import { Page, type PageLoadState } from "../parts/Page.tsx";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
 import { State } from "../parts/State.tsx";
+import { Tabs } from "../parts/Tabs.tsx";
 import { type SureState } from "../parts/states.ts";
 import { day, heldSays } from "../parts/Turns.tsx";
 import { recordHref, recordingHref, type RecordState } from "../route.ts";
@@ -84,27 +86,32 @@ function formatOnly(filters: OnlyFilter[]): string | null {
   return ordered.length ? ordered.join(",") : null;
 }
 
-const yearPart = (value: string | null | undefined): string => (value ? value.slice(0, 7) : "");
+const spanWords = (from: string | null | undefined, to: string | null | undefined): string => formatDates(from ?? null, to ?? null) ?? "Not on file";
 
-function formatSpan(from: string | null | undefined, to: string | null | undefined, end?: FactRow["end"]): string {
-  const f = from ? yearPart(from) : null;
-  const isGoing = to === "going" || end === "ongoing";
-  const t = !isGoing && to ? yearPart(to) : null;
-  if (!f && !t && !isGoing) return "Not on file";
-  if (f && isGoing) return `${f}, still going`;
-  if (f && t) return f === t ? f : `${f} to ${t}`;
-  if (f) return `from ${f}, end not on file`;
-  if (isGoing) return "still going";
-  return `to ${t}`;
-}
+/** A job's or a project's years: `to` is "going" when the source says it is. */
+const yearsOf = (fact: FactRow): string =>
+  spanWords(fact.from ?? fact.validFrom, fact.to ?? (fact.end === "ongoing" ? "going" : fact.validTo));
 
-function formatTechYears(fact: FactRow): string {
-  if (fact.useSpans && fact.useSpans.length > 0) {
-    return fact.useSpans
-      .map((s) => formatSpan(s.from, s.to, s.to === "going" ? "ongoing" : undefined))
-      .join(", ");
-  }
-  return formatSpan(fact.from ?? fact.validFrom, fact.to ?? fact.validTo, fact.end);
+const formatTechYears = (fact: FactRow): string =>
+  fact.useSpans && fact.useSpans.length > 0 ? fact.useSpans.map((s) => spanWords(s.from, s.to)).join("; ") : yearsOf(fact);
+
+const counted = (n: number, one: string, many = `${one}s`): string => `${n.toLocaleString("en")} ${n === 1 ? one : many}`;
+
+/** What stands under "Projects" on a job: its projects, or its clients where no project is on file. */
+const jobWork = (fact: FactRow): string =>
+  fact.projects ? counted(fact.projects, "project") : fact.clients ? counted(fact.clients, "client") : "0";
+
+/** The first names and how many more, with the whole number said to a screen reader. */
+function TechList({ fact }: { fact: FactRow }) {
+  const list = fact.technologyList;
+  if (!list || list.names.length === 0) return <>Not on file</>;
+  return (
+    <>
+      {list.names.join(", ")}
+      {list.more > 0 && <span aria-hidden="true"> +{list.more}</span>}
+      <span className="visually-hidden">, {counted(fact.technologies ?? 0, "technology", "technologies")}</span>
+    </>
+  );
 }
 
 function formatWhere(where: FactRow["where"]): string {
@@ -166,8 +173,11 @@ function YourYesCell({ fact }: { fact: FactRow }) {
 const lastUsed = (fact: FactRow): string => {
   if (fact.fresh.score === null) return "Not on file";
   const when = fact.lastPracticedAt ?? fact.validTo ?? "";
-  return `${when}${fact.fresh.rusty ? ", rusty" : ""}`;
+  return `${formatShortDate(when)}${fact.fresh.rusty ? ", rusty" : ""}`;
 };
+
+const certLine = (c: NonNullable<FactRow["certificates"]>[number]): string =>
+  `${c.name} · Giver: ${c.issuer ?? "Not on file"} · Earned ${c.validFrom ? formatShortDate(c.validFrom) : "date not on file"} · ${c.validTo ? `ran out in ${formatShortDate(c.validTo)}` : "Expiry not on file"}`;
 
 /** Skill metadata kept on the opened page once Level, Proof and Last used leave the Technologies table (rt-82). */
 function SkillMeta({ fact }: { fact: FactRow }) {
@@ -192,14 +202,29 @@ function SkillMeta({ fact }: { fact: FactRow }) {
         <ul className="rec-skill-certs">
           {fact.certificates.map((c) => (
             <li key={c.link}>
-              {c.name} · Giver: {c.issuer ?? "Not on file"} · Earned {c.validFrom ?? "date not on file"} ·{" "}
-              {c.validTo ? `ran out in ${c.validTo}` : "Expiry not on file"}
+              {certLine(c)}
             </li>
           ))}
         </ul>
       )}
     </div>
   );
+}
+
+const PHONE = "(max-width: 760px)";
+
+/** On a phone the Search button stands beside the field, so it comes before "Only" in the page too. */
+function usePhone(): boolean {
+  const [phone, setPhone] = useState(() => window.matchMedia?.(PHONE).matches ?? false);
+  useEffect(() => {
+    const query = window.matchMedia?.(PHONE);
+    if (!query) return;
+    const update = () => setPhone(query.matches);
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+  return phone;
 }
 
 /** Tracks layout mode so exactly one Page renders at a time: split (>=1280 & >50rem), inline (1100-1279 & >50rem), or blocks (<1100 or <=50rem). */
@@ -274,7 +299,6 @@ export function Record({
   const opener = useRef<HTMLElement | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
-  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const layout = useRecordLayout(rootRef, twin.state === "ready");
 
   const failed = useCallback(
@@ -345,20 +369,6 @@ export function Record({
     };
   }, [query, revision, failed]);
 
-  const onTabKeyDown = (e: ReactKeyboardEvent<HTMLButtonElement>, index: number) => {
-    const count = VIEWS.length;
-    let nextIdx: number | null = null;
-    if (e.key === "ArrowRight") nextIdx = (index + 1) % count;
-    else if (e.key === "ArrowLeft") nextIdx = (index - 1 + count) % count;
-    else if (e.key === "Home") nextIdx = 0;
-    else if (e.key === "End") nextIdx = count - 1;
-    if (nextIdx === null) return;
-    e.preventDefault();
-    const nextView = VIEWS[nextIdx]!.id;
-    show({ view: nextView === "jobs" ? null : nextView, sort: null, only: null });
-    tabRefs.current[nextIdx]?.focus();
-  };
-
   const toggleFilter = (id: OnlyFilter) => {
     const has = onlyFilters.includes(id);
     const next = has ? onlyFilters.filter((x) => x !== id) : [...onlyFilters, id];
@@ -368,6 +378,26 @@ export function Record({
   const clearFilters = () => show({ ...shown, only: null });
 
   const mirror = twin.state === "ready" && twin.twin.mode === "mirror";
+  const phone = usePhone();
+  const kindChoice = (
+    <span key="kind" className="find-kind">
+      <label htmlFor="find-kind" className="find-kind-label">
+        Only
+      </label>
+      <select id="find-kind" name="kind" defaultValue="">
+        {KINDS.map((kind) => (
+          <option key={kind.value} value={kind.value}>
+            {kind.label}
+          </option>
+        ))}
+      </select>
+    </span>
+  );
+  const submit = (
+    <button key="submit" type="submit" className="btn mo-press">
+      Search
+    </button>
+  );
   return (
     <>
       <h1 ref={heading} tabIndex={-1}>
@@ -403,52 +433,15 @@ export function Record({
             <label htmlFor="find-q">Search the twin</label>
             <div className="find-row">
               <input id="find-q" name="q" type="search" maxLength={500} autoComplete="off" />
-              <span className="find-kind">
-                <label htmlFor="find-kind" className="find-kind-label">
-                  Only
-                </label>
-                <select id="find-kind" name="kind" defaultValue="">
-                  {KINDS.map((kind) => (
-                    <option key={kind.value} value={kind.value}>
-                      {kind.label}
-                    </option>
-                  ))}
-                </select>
-              </span>
-              <button type="submit" className="btn mo-press">
-                Search
-              </button>
+              {phone ? [submit, kindChoice] : [kindChoice, submit]}
             </div>
           </form>
           {query ? (
             searched ? <Results searched={searched} onOpen={onOpenSource} onClear={() => setQuery(null)} /> : <p role="status">Searching…</p>
           ) : (
             <>
-              <div className="rec-tabs" role="tablist" aria-label="Show">
-                {VIEWS.map((tab, idx) => {
-                  const selected = tab.id === view;
-                  return (
-                    <button
-                      key={tab.id}
-                      ref={(el) => { tabRefs.current[idx] = el; }}
-                      id={`rec-tab-${tab.id}`}
-                      type="button"
-                      role="tab"
-                      className="rec-tab mo-press"
-                      aria-selected={selected}
-                      aria-controls={`rec-panel-${tab.id}`}
-                      tabIndex={selected ? 0 : -1}
-                      onKeyDown={(e) => onTabKeyDown(e, idx)}
-                      onClick={() => show({ view: tab.id === "jobs" ? null : tab.id, sort: null, only: null })}
-                    >
-                      <span className="w" data-w={tab.label}>
-                        {tab.label}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-              <div id={`rec-panel-${view}`} role="tabpanel" aria-labelledby={`rec-tab-${view}`}>
+              <Tabs label="Show" tabs={VIEWS} on={view} onPick={(id) => show({ view: id === "jobs" ? null : id, sort: null, only: null })} />
+              <div>
                 <View
                   key={`${view}-${revision}`}
                   view={view}
@@ -648,7 +641,7 @@ const ProofCell = ({ fact }: { fact: FactRow }) => (
     )}
     {fact.certificates?.map((c) => (
       <p key={c.link}>
-        {c.name} · Giver: {c.issuer ?? "Not on file"} · Earned {c.validFrom ?? "date not on file"} · {c.validTo ? `ran out in ${c.validTo}` : "Expiry not on file"}
+        {certLine(c)}
       </p>
     ))}
   </td>
@@ -829,6 +822,8 @@ function CareerTab({
   const openedOpenerLink = useRef<string | null>(null);
   const openedOpenerEl = useRef<HTMLElement | null>(null);
 
+  const returnFocus = useRef(false);
+
   const currentOpen = stack.length > 0 ? stack[stack.length - 1]! : null;
   const rootOpen = stack.length > 0 ? stack[0]! : null;
 
@@ -914,17 +909,21 @@ function CareerTab({
   }, []);
 
   const closePage = useCallback(() => {
-    const returnLink = openedOpenerLink.current;
-    const returnEl = openedOpenerEl.current;
     setStack([]);
     setOpenedData(null);
     setFocusBackLink(null);
-    requestAnimationFrame(() => {
-      const byLink = returnLink ? (layout === "blocks" ? blockBtnRefs.current.get(returnLink) : wideBtnRefs.current.get(returnLink)) : null;
-      if (byLink && byLink.isConnected) byLink.focus();
-      else if (returnEl && returnEl.isConnected) returnEl.focus();
-    });
-  }, [layout]);
+    returnFocus.current = true;
+  }, []);
+
+  // Once the page is gone and the whole list is back, the focus returns to the row it was opened from.
+  useLayoutEffect(() => {
+    if (stack.length > 0 || !returnFocus.current) return;
+    returnFocus.current = false;
+    const link = openedOpenerLink.current;
+    const byLink = link ? (layout === "blocks" ? blockBtnRefs.current.get(link) : wideBtnRefs.current.get(link)) : null;
+    if (byLink?.isConnected) byLink.focus();
+    else if (openedOpenerEl.current?.isConnected) openedOpenerEl.current.focus();
+  }, [stack, layout]);
 
   // Escape closes one layer when SourcePanel is not on top (Page handles its own open quote first).
   useEffect(() => {
@@ -997,8 +996,7 @@ function CareerTab({
     const isOpen = rootOpen?.link === fact.link;
     if (tab === "jobs") {
       const { main, sub } = jobPrimary(fact);
-      const years = formatSpan(fact.from ?? fact.validFrom, fact.to ?? fact.validTo, fact.end);
-      const projCount = fact.projects ?? 0;
+      const years = yearsOf(fact);
       const techCount = fact.technologies ?? 0;
       return (
         <>
@@ -1013,13 +1011,13 @@ function CareerTab({
               <span className="rec-row-name">{main}</span>
               {sub && <span className="rec-row-sub">{sub}</span>}
               <span className="rec-fold">
-                {techCount} {techCount === 1 ? "technology" : "technologies"}
+                {counted(techCount, "technology", "technologies")}
               </span>
             </button>
           </th>
           <td data-label="Years">{years}</td>
-          <td className="num" data-label="Projects">{projCount}</td>
-          <td className="num col-fold-1" data-label="Technologies">{techCount}</td>
+          <td className="num" data-label="Projects">{jobWork(fact)}</td>
+          <td className="col-fold-1" data-label="Technologies"><TechList fact={fact} /></td>
           <td className="num" data-label="Sources">{fact.sources ?? 0}</td>
           <td data-label="Your yes"><YourYesCell fact={fact} /></td>
         </>
@@ -1027,7 +1025,7 @@ function CareerTab({
     }
     if (tab === "projects") {
       const whom = formatForWhom(fact.forWhom, fact.employers);
-      const years = formatSpan(fact.from ?? fact.validFrom, fact.to ?? fact.validTo, fact.end);
+      const years = yearsOf(fact);
       const techCount = fact.technologies ?? 0;
       return (
         <>
@@ -1041,13 +1039,13 @@ function CareerTab({
             >
               <span className="rec-row-name">{fact.name}</span>
               <span className="rec-fold">
-                {techCount} {techCount === 1 ? "technology" : "technologies"}
+                {counted(techCount, "technology", "technologies")}
               </span>
             </button>
           </th>
           <td data-label="For whom">{whom}</td>
           <td data-label="Years">{years}</td>
-          <td className="num col-fold-1" data-label="Technologies">{techCount}</td>
+          <td className="col-fold-1" data-label="Technologies"><TechList fact={fact} /></td>
           <td className="num" data-label="Sources">{fact.sources ?? 0}</td>
           <td data-label="Your yes"><YourYesCell fact={fact} /></td>
         </>
@@ -1090,22 +1088,21 @@ function CareerTab({
             <span className="rec-row-name">{main}</span>
             {sub && <span className="rec-row-sub">{sub}</span>}
           </button>
-          <YourYesCell fact={fact} />
         </div>
         <dl className="rec-block-dl">
           {tab === "jobs" && (
             <>
               <div>
                 <dt>Years</dt>
-                <dd>{formatSpan(fact.from ?? fact.validFrom, fact.to ?? fact.validTo, fact.end)}</dd>
+                <dd>{yearsOf(fact)}</dd>
               </div>
               <div>
                 <dt>Projects</dt>
-                <dd>{fact.projects ?? 0}</dd>
+                <dd>{jobWork(fact)}</dd>
               </div>
               <div>
                 <dt>Technologies</dt>
-                <dd>{fact.technologies ?? 0}</dd>
+                <dd><TechList fact={fact} /></dd>
               </div>
               <div>
                 <dt>Sources</dt>
@@ -1121,11 +1118,11 @@ function CareerTab({
               </div>
               <div>
                 <dt>Years</dt>
-                <dd>{formatSpan(fact.from ?? fact.validFrom, fact.to ?? fact.validTo, fact.end)}</dd>
+                <dd>{yearsOf(fact)}</dd>
               </div>
               <div>
                 <dt>Technologies</dt>
-                <dd>{fact.technologies ?? 0}</dd>
+                <dd><TechList fact={fact} /></dd>
               </div>
               <div>
                 <dt>Sources</dt>
@@ -1149,6 +1146,12 @@ function CareerTab({
               </div>
             </>
           )}
+          <div>
+            <dt>Your yes</dt>
+            <dd>
+              <YourYesCell fact={fact} />
+            </dd>
+          </div>
         </dl>
         {isOpen && layout === "blocks" && <div className="rec-block-open">{renderPage()}</div>}
       </article>
@@ -1192,9 +1195,9 @@ function CareerTab({
                         const { main, sub } = tab === "jobs" ? jobPrimary(fact) : { main: fact.name, sub: null };
                         const subText =
                           tab === "jobs"
-                            ? [sub, formatSpan(fact.from ?? fact.validFrom, fact.to ?? fact.validTo, fact.end)].filter(Boolean).join(" · ")
+                            ? [sub, yearsOf(fact)].filter(Boolean).join(" · ")
                             : tab === "projects"
-                              ? [formatForWhom(fact.forWhom, fact.employers), formatSpan(fact.from ?? fact.validFrom, fact.to ?? fact.validTo, fact.end)].join(" · ")
+                              ? [formatForWhom(fact.forWhom, fact.employers), yearsOf(fact)].join(" · ")
                               : formatTechYears(fact);
                         return (
                           <li key={fact.link} className="rec-list-item">
@@ -1211,6 +1214,7 @@ function CareerTab({
                                 <span>
                                   {fact.sources ?? 0} {(fact.sources ?? 0) === 1 ? "source" : "sources"}
                                 </span>
+                                <span aria-hidden="true">·</span>
                                 <YourYesCell fact={fact} />
                               </span>
                             </button>
@@ -1231,7 +1235,7 @@ function CareerTab({
                             <th scope="col">Employer and title</th>
                             <th scope="col">Years</th>
                             <th scope="col" className="num">Projects</th>
-                            <th scope="col" className="num col-fold-1">Technologies</th>
+                            <th scope="col" className="col-fold-1">Technologies</th>
                             <SortHead id="sources" label="Sources" className="num" sorted={sorted} onSort={onSort} />
                             <SortHead id="yes" label="Your yes" sorted={sorted} onSort={onSort} />
                           </>
@@ -1241,7 +1245,7 @@ function CareerTab({
                             <th scope="col">Project</th>
                             <th scope="col">For whom</th>
                             <th scope="col">Years</th>
-                            <th scope="col" className="num col-fold-1">Technologies</th>
+                            <th scope="col" className="col-fold-1">Technologies</th>
                             <SortHead id="sources" label="Sources" className="num" sorted={sorted} onSort={onSort} />
                             <SortHead id="yes" label="Your yes" sorted={sorted} onSort={onSort} />
                           </>
@@ -1289,10 +1293,8 @@ function CareerTab({
 
 const span = (fact: FactRow): string =>
   fact.kind === "certification"
-    ? `Earned ${fact.validFrom ?? "date not on file"}; expiry ${fact.validTo ?? "not on file"}`
-    : fact.validFrom || fact.validTo || fact.end === "ongoing"
-      ? `${fact.validFrom ?? "?"} – ${fact.validTo ?? (fact.end === "ongoing" ? "still going" : "end not on file")}`
-      : "Not on file";
+    ? `Earned ${fact.validFrom ? formatShortDate(fact.validFrom) : "date not on file"}; expiry ${fact.validTo ? formatShortDate(fact.validTo) : "not on file"}`
+    : spanWords(fact.validFrom, fact.end === "ongoing" ? "going" : fact.validTo);
 
 function Facts({
   kind,

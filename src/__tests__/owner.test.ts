@@ -18,7 +18,7 @@ import { buildServer } from "../mcp.ts";
 import * as owner from "../owner.ts";
 import { listEvidence, listFacts, listRecordings, listWaiting, readRecording, type Page } from "../owner.ts";
 import { holdPaper } from "../paper-hold.ts";
-import { addDocument, sayYesToFact, suggest } from "../record.ts";
+import { addDocument, sayNoToFact, sayYesToFact, suggest } from "../record.ts";
 import { prove, status } from "../twin.ts";
 
 let dir: string;
@@ -649,6 +649,7 @@ describe("Record: Jobs, Projects, Technologies (rt-82)", () => {
         expect(printOrders.forWhom).toEqual(["Larkspur Maps", "Northsea Hydro"]);
         expect(printOrders.forWhom).not.toContain("Covert Client");
         expect(printOrders.technologies).toBe(1);
+        expect(printOrders.technologyList).toEqual({ names: ["SQLite"], more: 0 });
         expect(printOrders.sources).toBe(1);
         expect(projRows.some((r) => r.name === "Hidden Initiative")).toBe(false);
 
@@ -656,8 +657,89 @@ describe("Record: Jobs, Projects, Technologies (rt-82)", () => {
         expect(jobs.some((r) => r.name === "Secret Vault Corp")).toBe(false);
         const larkspurJob = jobs.find((r) => r.employers.includes("Larkspur Maps"))!;
         expect(larkspurJob.projects).toBe(1);
+        expect(larkspurJob.clients).toBe(1);
+        expect(larkspurJob.technologyList).toEqual({ names: ["SQLite"], more: 0 });
       } finally {
         w.close();
+      }
+    } finally {
+      try { db.close(); } catch { /* closed */ }
+    }
+  });
+
+  it("Point 3: technologyList picks first 3 visible names (most used first, then by name), never held or denied, and counts clients on Jobs", () => {
+    const { home, db } = makeCareerTwin("point3-tech-preview");
+    try {
+      const freeDoc = addDocument(home, { name: "cv.txt", text: "Free work record." });
+      const heldDoc = addDocument(home, { name: "private.txt", text: "Held skill record." });
+      db.close();
+      holdPaper(home, heldDoc.id);
+
+      const w = new DatabaseSync(twinDbPath(home));
+      try {
+        const at = { db: w };
+        const yes = { confirmationState: "owner_confirmed" as const };
+        const empA = upsertCareerNode({ kind: "employer", name: "Bramblewick Cycles", validFrom: "2018-03", ...yes }, at);
+        const roleA = upsertCareerNode({ kind: "role", name: "Tools developer", validFrom: "2018-03", ...yes }, at);
+        linkCareerNodes({ fromId: roleA.id, toId: empA.id, relation: "role_at", ...yes }, at);
+
+        const empB = upsertCareerNode({ kind: "employer", name: "Freelance", validFrom: "2016-04", validTo: "2018-02", ...yes }, at);
+        const roleB = upsertCareerNode({ kind: "role", name: "Web developer", validFrom: "2016-04", validTo: "2018-02", ...yes }, at);
+        linkCareerNodes({ fromId: roleB.id, toId: empB.id, relation: "role_at", ...yes }, at);
+        for (const cName of ["Hobnail Bakery", "Quillfeather Books", "Nettlebed Farm"]) {
+          const client = upsertCareerNode({ kind: "client", name: cName, ...yes }, at);
+          linkCareerNodes({ fromId: roleB.id, toId: client.id, relation: "client_of", ...yes }, at);
+        }
+
+        const projA = upsertCareerNode({ kind: "project", name: "Order book", validFrom: "2019", validTo: "2020-05", ...yes }, at);
+        linkCareerNodes({ fromId: projA.id, toId: empA.id, relation: "part_of", ...yes }, at);
+
+        const rust = upsertCareerNode({ kind: "skill", name: "Rust", ...yes }, at);
+        const alpha = upsertCareerNode({ kind: "skill", name: "AlphaKit", ...yes }, at);
+        const beta = upsertCareerNode({ kind: "skill", name: "BetaKit", ...yes }, at);
+        const zig = upsertCareerNode({ kind: "skill", name: "Zig", ...yes }, at);
+        const heldTech = upsertCareerNode({ kind: "skill", name: "HeldTech" }, at);
+        const deniedTech = upsertCareerNode({ kind: "skill", name: "DeniedTech" }, at);
+        addCareerEvidence({ nodeId: heldTech.id }, { sourceKind: "document", source: `${heldDoc.link}#line=1`, passage: "HeldTech" }, at);
+        addCareerEvidence({ nodeId: rust.id }, { sourceKind: "document", source: `${freeDoc.link}#line=1`, passage: "Rust", ownerConfirmed: true }, at);
+
+        for (const [fromId, toId] of [
+          [roleA.id, rust.id], [projA.id, rust.id], [roleB.id, rust.id],
+          [roleA.id, alpha.id], [roleB.id, alpha.id], [projA.id, alpha.id],
+          [roleA.id, beta.id], [projA.id, beta.id],
+          [roleA.id, zig.id], [projA.id, zig.id],
+        ] as const) {
+          linkCareerNodes({ fromId, toId, relation: "uses_skill", ...yes }, at);
+        }
+        const heldEdge = linkCareerNodes({ fromId: roleA.id, toId: heldTech.id, relation: "uses_skill" }, at);
+        addCareerEvidence({ edgeId: heldEdge.id }, { sourceKind: "document", source: `${heldDoc.link}#line=1`, passage: "Used HeldTech" }, at);
+        linkCareerNodes({ fromId: roleA.id, toId: deniedTech.id, relation: "uses_skill" }, at);
+        w.close();
+        sayNoToFact(home, deniedTech.id);
+
+        const r = openTwin(home);
+        try {
+          const jobs = listFacts(r, { group: "jobs" }).items;
+          const jobA = jobs.find((row) => row.employers.includes("Bramblewick Cycles"))!;
+          expect(jobA.technologies).toBe(4);
+          expect(jobA.technologyList).toEqual({ names: ["AlphaKit", "Rust", "BetaKit"], more: 1 });
+          expect(jobA.technologyList!.names).not.toContain("HeldTech");
+          expect(jobA.technologyList!.names).not.toContain("DeniedTech");
+
+          const jobB = jobs.find((row) => row.employers.includes("Freelance"))!;
+          expect(jobB.projects).toBe(0);
+          expect(jobB.clients).toBe(3);
+          expect(jobB.technologyList).toEqual({ names: ["AlphaKit", "Rust"], more: 0 });
+
+          const projs = listFacts(r, { kind: "project" }).items;
+          const orderBook = projs.find((row) => row.name === "Order book")!;
+          expect(orderBook.technologies).toBe(4);
+          expect(orderBook.technologyList).toEqual({ names: ["AlphaKit", "Rust", "BetaKit"], more: 1 });
+        } finally {
+          r.close();
+        }
+      } finally {
+        try { w.close(); } catch { /* closed */ }
       }
     } finally {
       try { db.close(); } catch { /* closed */ }
@@ -671,19 +753,32 @@ describe("Record: Jobs, Projects, Technologies (rt-82)", () => {
       const insNode = db.prepare(
         "INSERT INTO career_nodes (kind, name, key, summary, valid_from, valid_to, confirmation_state, attributes, created_at, updated_at) VALUES (?, ?, ?, NULL, ?, ?, ?, '{}', '2026-07-01T10:00:00.000Z', '2026-07-01T10:00:00.000Z')",
       );
+      const insEdge = db.prepare(
+        "INSERT INTO career_edges (from_id, to_id, relation, confirmation_state, created_at, updated_at) VALUES (?, ?, 'uses_skill', 'owner_confirmed', '2026-07-01T10:00:00.000Z', '2026-07-01T10:00:00.000Z')",
+      );
       const insEv = db.prepare(
         "INSERT INTO career_evidence (target, source_kind, source, passage, owner_confirmed, created_at) VALUES (?, 'document', ?, ?, 0, '2026-07-01T10:00:00.000Z')",
       );
       const insSug = db.prepare(
         "INSERT INTO suggestions (from_source, what, passage, sources, fingerprint, state, made_at) VALUES (?, ?, ?, '[]', ?, 'waiting', '2026-07-01T10:00:00.000Z')",
       );
+      const roleIds: number[] = [];
+      const skillIds: number[] = [];
       for (let i = 1; i <= 5000; i += 1) {
         const kind = i <= 1500 ? "role" : i <= 3000 ? "project" : "skill";
         const conf = i % 3 === 0 ? "owner_confirmed" : "proposed";
         const res = insNode.run(kind, `Item ${i}`, `${kind}:item ${i}`, "2018", "2022", conf);
         const id = Number(res.lastInsertRowid);
+        if (kind === "role") roleIds.push(id);
+        else if (kind === "skill") skillIds.push(id);
         insEv.run(`node:${id}`, `notes-${i % 25}.txt`, `Line about item ${i}`);
         if (i % 2 === 0) insEv.run(`node:${id}`, `memo-${i % 19}.txt`, `Second mention of item ${i}`);
+      }
+      for (let i = 0; i < roleIds.length; i += 1) {
+        const rid = roleIds[i]!;
+        for (let k = 0; k < 5; k += 1) {
+          insEdge.run(rid, skillIds[(i * 3 + k) % 40]!);
+        }
       }
       for (let s = 1; s <= 30000; s += 1) {
         insSug.run(`notes-${s % 25}.txt`, `{"do":"fact","kind":"skill","name":"Wait ${s}"}`, `Waiting passage ${s}`, `fp-${s}`);
@@ -700,6 +795,8 @@ describe("Record: Jobs, Projects, Technologies (rt-82)", () => {
       const tNotYet = measureCpuSec(() => {
         const p = listFacts(db, { group: "jobs", only: "not-yet", limit: 50 });
         expect(p.items).toHaveLength(50);
+        expect(p.items[0]!.technologyList).toEqual({ names: expect.any(Array), more: 2 });
+        expect(p.items[0]!.technologyList!.names).toHaveLength(3);
         expect(p.next).not.toBeNull();
       });
       const tOneSource = measureCpuSec(() => {
